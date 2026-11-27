@@ -1,0 +1,23 @@
+import { randomUUID } from "node:crypto";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { actionRpc, boardRpc, branchesRpc, detailRpc, draftIdRpc, skillRpc } from "./shared/rpc.ts";
+import { BoardService } from "./server/board.ts";
+import { manageSkill } from "./server/skills.ts";
+import { message } from "./server/zootree.ts";
+
+export default function contribute(server: PluginServerContext) {
+  const board = new BoardService();
+  server.handle(draftIdRpc, () => ({ id: randomUUID() }));
+  server.handle(boardRpc, () => board.snapshot());
+  server.handle(detailRpc, ({ name }) => board.zootree.info(name));
+  server.handle(branchesRpc, async ({ name }) => {
+    try {
+      return { branches: await board.branches(name), error: null };
+    } catch (error) {
+      return { branches: [], error: message(error) };
+    }
+  });
+  server.handle(actionRpc, (input, { paseo }) => board.act(input, paseo));
+  server.handle(skillRpc, ({ provider, install }) => manageSkill(provider, install));
+  return () => {};
+}

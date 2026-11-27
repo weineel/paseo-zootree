@@ -1,0 +1,6 @@
+{
+  "id": "zootree-paseo",
+  "name": "Zootree",
+  "description": "在 Paseo 中管理 Zootree 多仓任务并启动原生会话",
+  "requirements": { "paseo": ">=0.17.5" }
+}

@@ -1,0 +1,58 @@
+# Zootree for Paseo
+
+在 Paseo 侧栏使用六列看板管理多仓 Zootree 任务。为每个仓库选择目标分支后，Zootree 创建 worktree，Paseo 在多仓父目录打开工作区并启动所选 provider 的原生会话。
+
+## 安装
+
+首版验收基线为 Paseo Desktop 和 daemon **0.17.5**、Zootree **0.2.3** 与 Git。插件运行在 Paseo daemon 主机，Zootree 和 Git 需要能在该主机执行。安装源由 daemon 读取，所以使用远程 daemon 时，目录和 Git 地址也按远端环境解析。
+
+在 Paseo 的 **设置 → 主机 → 插件** 中启用插件，或在 daemon 主机执行：
+
+```sh
+paseo daemon config set pluginsEnabled true
+paseo reload
+```
+
+从 daemon 主机已有的本地目录安装：
+
+```sh
+paseo plugin install /absolute/path/to/zootree-paseo
+paseo plugin ls zootree-paseo
+```
+
+从已有的 Git 仓库安装。用你的仓库地址与固定提交或标签替换下文示例：
+
+```sh
+paseo plugin install https://git.example.com/team/zootree-paseo.git --ref v0.1.0
+paseo plugin ls zootree-paseo
+```
+
+也支持 daemon 可访问的 `file:///absolute/path/to/zootree-paseo.git`，以及 GitHub 的 `git:OWNER/REPO`。独立 daemon 可在命令上加 `--home /absolute/path/to/paseo-profile`。正常加载后 `plugin ls` 显示 `running`，Paseo 侧栏出现 **Zootree 看板**。安装插件时，Paseo 需要信任该来源以运行 daemon 扩展。
+
+安装方式见 [Paseo 0.17.5 Git 安装文档](https://github.com/getpaseo/paseo/blob/v0.17.5/public-docs/plugins/publishing.md)。
+
+## 看板
+
+1. 用 `zootree repo add /absolute/path/to/repo --name repo --default-target-branch main` 在 daemon 主机登记仓库。新建 TODO 时为每个仓库选择一个本地分支。Backlog 草稿可编辑、删除或转为 TODO。
+2. 从 TODO 启动，选择当前主机可用的 Paseo provider。插件使用其默认模型，若模型列表未标记默认值，则使用首个模型。首条用户消息包含任务标题和描述。卡片提供 **打开工作区**，以及 **标记评审** 和 **移回进行中**。
+3. 完成支持 Zootree 的 squash、rebase、merge，以及推送、清理和强制选项。Zootree 要求切换注册仓库的分支时，界面列出各仓库、当前分支、目标分支和待合入的任务分支。取消时如需丢弃未提交改动，界面再次确认。
+4. 保留 worktree 时保留 Paseo 工作区。清理后，Paseo 归档工作区及其会话历史。重开会先经 Zootree 恢复目录，然后打开或复用工作区，用户可自行开始新会话。遇到无法恢复的任务分支或占用路径时，重开表单提供 Zootree 的来源和覆盖选项。
+5. 看板每三秒同步 CLI 任务变化，也可手动刷新。Backlog、评审标记和关联保存在 Paseo daemon profile 的 `zootree-paseo/board.json`。Zootree 已完成而 Paseo 后续步骤失败时，使用卡片上的专用重试按钮。
+
+## 路径诊断和技能
+
+在 **插件设置 → Zootree 连接** 查看可执行路径、版本和配置文件。插件从 daemon 的 `PATH` 查找 Zootree，也支持在启动 daemon 时用 `ZOOTREE_PASEO_BIN` 指定绝对路径。修改环境后重启 daemon。插件读取该用户现有的 `~/.config/zootree` 数据，并在需要时启动已安装的 Zootree daemon。Zootree 0.2.3 在重开保留的 worktree 时按路径文本比对 Git 记录。配置 `workspace_root` 时使用 `realpath` 得到的规范路径，例如 macOS 上使用 `/private/tmp/…`。
+
+在 **插件设置 → 安装 Zootree 使用技能** 中分别选择 Codex 或 Claude Code。Codex 使用 `${CODEX_HOME:-~/.codex}/skills`，Claude Code 使用 `${CLAUDE_CONFIG_DIR:-~/.claude}/skills`，以 daemon 进程的环境为准。如果某个自定义 Paseo provider 单独覆盖了运行目录，需要让该 provider 与 daemon 的技能目录对应。安装复制 [Zootree v0.2.3 的官方技能目录](https://github.com/weineel/zootree/tree/v0.2.3/skills/zootree-usage)，已有的同名自定义文件会保留。安装成功后，在新会话的技能或命令列表搜索 `zootree-usage`。
+
+## 开发验证
+
+Paseo 用宿主 SDK 编译两个入口。目录和 Git 安装无需在插件目录执行 npm 安装。开发检查使用 Node.js 24：
+
+```sh
+npm ci
+npm run typecheck
+ZOOTREE_TEST_BIN=/absolute/path/to/zootree npm test
+```
+
+设置 `ZOOTREE_TEST_BIN` 时，测试在隔离目录以真实 Zootree 和 Git 验证双仓 worktree、分支切换和失败后重试。测试替身模拟 Paseo 打开、启动和归档失败。真实环境的版本、步骤和结果见 [首版验收记录](docs/v1-acceptance.md)。
