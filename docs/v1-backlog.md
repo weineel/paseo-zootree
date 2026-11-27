@@ -4,9 +4,9 @@
 
 ## 待办清单
 
-- [ ] 3 接入 Paseo daemon 主机上已安装的 Zootree，检测可执行路径和版本，复用现有仓库与任务。— Blocked by: 无
-- [ ] 4 在插件设置加入安装入口，为用户选择的 Codex 或 Claude Code 安装官方 `zootree-usage` 完整目录。— Blocked by: 无
-- [ ] 1 将 Orca 六列看板移植为 Paseo 插件，支持多仓选分支、启动原生 Agent，以及任务完成、取消、归档与重开。— Blocked by: 3
+- [x] 3 接入 Paseo daemon 主机上已安装的 Zootree，检测可执行路径和版本，复用现有仓库与任务。— Blocked by: 无
+- [x] 4 在插件设置加入安装入口，为用户选择的 Codex 或 Claude Code 安装官方 `zootree-usage` 完整目录。— Blocked by: 无
+- [x] 1 将 Orca 六列看板移植为 Paseo 插件，支持多仓选分支、启动原生 Agent，以及任务完成、取消、归档与重开。— Blocked by: 3
 
 ## 验收口径
 
