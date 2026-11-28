@@ -54,3 +54,20 @@ test("does not take ownership of an existing same-name directory", async (t) => 
   assert.equal((await manageSkill("codex", true)).status, "conflict");
   assert.deepEqual(await readdir(target), []);
 });
+
+test("a failed write leaves skill installation retryable", { skip: process.platform === "win32" }, async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const dir = await mkdtemp(join(tmpdir(), "zootree-paseo-write-failure-"));
+  const old = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = dir;
+  t.after(async () => {
+    if (old === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = old;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const script = 'import { manageSkill } from "./server/skills.ts"; console.log((await manageSkill("codex", true)).status);';
+  assert.equal(execFileSync("/bin/sh", ["-c", 'ulimit -f 3 && exec "$@"', "fixture", process.execPath,
+    "--disable-warning=ExperimentalWarning", "--experimental-transform-types", "--input-type=module", "-e", script],
+  { encoding: "utf8" }).trim(), "error");
+  assert.equal((await manageSkill("codex", true)).status, "installed");
+});

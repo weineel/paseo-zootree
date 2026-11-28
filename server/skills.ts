@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { SkillProvider } from "../shared/rpc.ts";
@@ -41,33 +41,42 @@ async function inspect(path: string): Promise<"missing" | "already-installed" | 
 
 async function installFiles(path: string) {
   await mkdir(dirname(path), { recursive: true });
+  const staged = await mkdtemp(join(dirname(path), ".zootree-usage-"));
   try {
-    await mkdir(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return inspect(path);
-    throw error;
-  }
+    for (const directory of skillDirectories) await mkdir(join(staged, directory));
+    for (const [name, contents] of entries) {
+      await writeFile(join(staged, name), contents, { flag: "wx" });
+    }
 
-  const directories = [path];
-  const written: string[] = [];
-  try {
-    for (const directory of skillDirectories) {
-      const target = join(path, directory);
-      await mkdir(target);
-      directories.push(target);
+    try {
+      await mkdir(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return inspect(path);
+      throw error;
     }
-    // Publish the discovery file after its references are present.
-    const ordered = [...entries.filter(([name]) => name !== "SKILL.md"), ["SKILL.md", files["SKILL.md"]]];
-    for (const [name, contents] of ordered) {
-      const target = join(path, name);
-      await writeFile(target, contents, { flag: "wx" });
-      written.push(target);
+    const directories = [path];
+    const written: string[] = [];
+    try {
+      for (const directory of skillDirectories) {
+        const target = join(path, directory);
+        await mkdir(target);
+        directories.push(target);
+      }
+      // Link complete files without replacing any entry. Publish SKILL.md last.
+      const files = [...entries.map(([name]) => name).filter((name) => name !== "SKILL.md"), "SKILL.md"];
+      for (const name of files) {
+        const target = join(path, name);
+        await link(join(staged, name), target);
+        written.push(target);
+      }
+      return "installed" as const;
+    } catch (error) {
+      await Promise.allSettled(written.map((file) => unlink(file)));
+      for (const directory of directories.reverse()) await rmdir(directory).catch(() => {});
+      throw error;
     }
-    return "installed" as const;
-  } catch (error) {
-    await Promise.allSettled(written.map((file) => unlink(file)));
-    for (const directory of directories.reverse()) await rmdir(directory).catch(() => {});
-    throw error;
+  } finally {
+    await rm(staged, { recursive: true, force: true });
   }
 }
 
