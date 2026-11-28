@@ -6,21 +6,28 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { branchSwitch, detail, repo, workspace, type Diagnostics } from "../shared/rpc.ts";
+import { branchSwitch, cancelChange, detail, repo, workspace, type Diagnostics } from "../shared/rpc.ts";
 
 export const exec = promisify(execFile);
 const minimum = "0.2.3";
 const installHelp = "请在 Paseo daemon 主机安装 Zootree 0.2.3，并将 zootree 加入 daemon 的 PATH，或设置 ZOOTREE_PASEO_BIN 为可执行文件绝对路径后重启 daemon。https://github.com/weineel/zootree/releases/tag/v0.2.3";
 const operationError = z.object({
   code: z.string(), message: z.string(), switches: z.array(branchSwitch).optional(),
-  repos: z.array(z.string()).optional(), operation_id: z.string().optional(),
+  repos: z.array(z.string()).optional(), changes: z.array(cancelChange).optional(), operation_id: z.string().optional(),
 });
 const operation = z.object({
-  id: z.string(), status: z.enum(["running", "succeeded", "failed", "canceled"]),
-  error: operationError.nullable(),
+  id: z.string(), workspace: z.string(), status: z.enum(["running", "succeeded", "failed", "canceled"]),
+  error: operationError.nullable(), output: z.array(z.string()),
+  canceled: z.object({ detail: z.string(), notes: z.array(z.string()) }).nullable(),
 });
 const discovery = z.object({ endpoint: z.string(), token: z.string(), protocol_version: z.number() });
 type Endpoint = z.infer<typeof discovery>;
+type Connection = Endpoint & { capabilities: string[] };
+export type Operation = z.infer<typeof operation>;
+const forwardedEnv = ["PATH", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "ZELLIJ", "ZELLIJ_SESSION_NAME", "HERDR_ENV", "HERDR_SOCKET_PATH"];
+export class OperationPending extends Error {
+  constructor(readonly id: string, detail: string) { super(detail); }
+}
 
 export function message(error: unknown): string {
   if (typeof error === "object" && error !== null && "stderr" in error
@@ -29,7 +36,7 @@ export function message(error: unknown): string {
 }
 
 export class ZootreeError extends Error {
-  constructor(readonly detail: z.infer<typeof operationError>) {
+  constructor(readonly detail: z.infer<typeof operationError>, readonly operation?: Operation) {
     super(detail.message);
   }
 }
@@ -52,7 +59,7 @@ async function findBinary(): Promise<string> {
 }
 
 export class Zootree {
-  private starting: Promise<Endpoint> | undefined;
+  private starting: Promise<Connection> | undefined;
   private installation: Promise<Diagnostics> | undefined;
   private checkedAt = 0;
 
@@ -92,39 +99,66 @@ export class Zootree {
     return detail.parse(await this.read(`/workspaces/${encodeURIComponent(name)}`));
   }
 
-  async mutate(path: string, body: object): Promise<void> {
+  async supports(capability: string): Promise<boolean> {
+    return (await this.connect()).capabilities.includes(capability);
+  }
+
+  async mutate(path: string, body: object, accepted?: (id: string) => void, dispatching?: () => void): Promise<Operation> {
     const endpoint = await this.connect();
-    let current: z.infer<typeof operation>;
+    const env = Object.fromEntries(forwardedEnv.flatMap((key) => {
+      const value = process.env[key];
+      return value === undefined ? [] : [[key, value]];
+    }));
+    let current: Operation;
+    dispatching?.();
     try {
-      current = operation.parse(await this.send(endpoint, path, body));
+      current = operation.parse(await this.send(endpoint, path, { ...body, env }));
     } catch (error) {
       if (error instanceof ZootreeError) throw error;
-      throw new Error(`无法确认 Zootree 是否收到操作。可用 zootree operations 和刷新看板核对状态。 ${message(error)}`);
+      throw new Error(`无法确认 Zootree 是否收到操作。请刷新看板并核对状态再操作。 ${message(error)}`);
     }
+    accepted?.(current.id);
+    return this.wait(current.id, current, endpoint);
+  }
+
+  async stop(id: string) {
+    await this.send(await this.connect(), `/operations/${encodeURIComponent(id)}/cancel`, {});
+  }
+
+  async wait(id: string, initial?: Operation, initialEndpoint?: Endpoint): Promise<Operation> {
+    let current = initial;
+    let endpoint = initialEndpoint;
     const deadline = Date.now() + 120_000;
-    while (current.status === "running") {
-      if (Date.now() >= deadline) throw new Error(`Zootree 操作 ${current.id} 仍在运行。使用 zootree operations 核对后刷新。`);
-      await delay(250);
+    while (!current || current.status === "running") {
+      if (Date.now() >= deadline) throw new OperationPending(id, `Zootree 操作 ${id} 仍在运行。`);
+      if (current) await delay(400);
       try {
-        current = operation.parse(await this.send(endpoint, `/operations/${current.id}`));
+        endpoint ??= await this.connect();
+        current = operation.parse(await this.send(endpoint, `/operations/${encodeURIComponent(id)}`));
       } catch (error) {
-        throw new Error(`无法查询 Zootree 操作 ${current.id}。使用 zootree operations 核对。 ${message(error)}`);
+        if (error instanceof ZootreeError && error.detail.code === "not_found") throw error;
+        throw new OperationPending(id, `暂时无法查询 Zootree 操作 ${id}。 ${message(error)}`);
       }
     }
-    if (current.error) throw new ZootreeError(current.error);
-    if (current.status !== "succeeded") throw new Error(`Zootree 操作 ${current.id} 已取消。`);
+    if (current.error) throw new ZootreeError(current.error, current);
+    if (current.status !== "succeeded") {
+      throw new ZootreeError({ code: "operation_canceled", message: [
+        `Zootree 操作 ${current.id} 已停止。`, current.canceled?.detail, ...(current.canceled?.notes ?? []),
+      ].filter(Boolean).join("\n") }, current);
+    }
+    return current;
   }
 
   private async read(path: string): Promise<unknown> {
     return this.send(await this.connect(), path);
   }
 
-  private connect(): Promise<Endpoint> {
+  private connect(): Promise<Connection> {
     this.starting ??= this.ensureDaemon().finally(() => { this.starting = undefined; });
     return this.starting;
   }
 
-  private async ensureDaemon(): Promise<Endpoint> {
+  private async ensureDaemon(): Promise<Connection> {
     const diagnostic = await this.diagnose();
     if (diagnostic.error || !diagnostic.path || !diagnostic.config) throw new Error(diagnostic.error ?? installHelp);
     const discoveryPath = join(dirname(diagnostic.config), "daemon", "v0.2.json");
@@ -140,7 +174,7 @@ export class Zootree {
           || !["read_api", "operations", "branch_switch_confirmation"].every((key) => info.capabilities.includes(key))) {
         throw new Error(`Zootree daemon ${info.version} 与 ${diagnostic.path}（${diagnostic.version}）不兼容。请执行 zootree daemon stop 后重试。`);
       }
-      return endpoint;
+      return { ...endpoint, capabilities: info.capabilities };
     };
     try {
       return await probe();

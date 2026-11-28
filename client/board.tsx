@@ -1,8 +1,8 @@
 import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { actionRpc, boardRpc, draftIdRpc, type Action, type Outcome } from "../shared/rpc.ts";
+import { actionRpc, boardRpc, dismissOperationRpc, stopOperationRpc, draftIdRpc, type Action, type Outcome } from "../shared/rpc.ts";
 import { CancelForm, Detail, DoneForm, DraftForm, ReopenForm, StartForm, workspaceTarget, type Backlog, type Task } from "./forms.tsx";
 import { Button, Label, Row, Theme, useColors } from "./ui.tsx";
 
@@ -10,7 +10,7 @@ type Dialog =
   | { type: "backlog"; item?: Backlog }
   | { type: "create"; id: string; item?: Backlog }
   | { type: "detail" | "done" | "cancel" | "start" | "reopen"; task: Task };
-type Confirmation = { request: Action; result: Extract<Outcome, { state: "switches" | "uncommitted" }> };
+type Confirmation = { request: Action; result: Extract<Outcome, { state: "switches" | "uncommitted" | "preview" }>; id: string };
 
 const columns = [
   { id: "backlog", title: "Backlog", dot: "#8b949e" },
@@ -32,18 +32,32 @@ function BoardContent({ host, layout, navigation, openSettings }: PluginScreenPr
   const read = useRpc(boardRpc);
   const act = useRpc(actionRpc);
   const newDraft = useRpc(draftIdRpc);
+  const dismiss = useRpc(dismissOperationRpc);
+  const stop = useRpc(stopOperationRpc);
   const query = useQuery({
-    queryKey: ["zootree", "board", host.id], queryFn: () => read({}), refetchInterval: 3000,
+    queryKey: ["zootree", "board", host.id], queryFn: () => read({}),
+    refetchInterval: (current) => current.state.data?.operations.some((entry) => !entry.result) ? 700 : 3000,
   });
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const board = query.data;
   const renderError = error ?? query.error?.message;
   const unavailable = board?.diagnostics.error;
-  const changeDialog = (next: Dialog | null) => { setError(null); setConfirmation(null); setDialog(next); };
+  const selectedOperation = board?.operations.find((entry) => entry.id === selected);
+  const waiting = selected !== null && !selectedOperation?.result;
+  const operations = board?.operations.filter((entry) => !entry.result || entry.id !== selected).slice(-6).reverse() ?? [];
+  const changeDialog = (next: Dialog | null) => {
+    setError(null);
+    setNotice(null);
+    setConfirmation(null);
+    setSelected(null);
+    setDialog(next);
+  };
   const operate = async (fn: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true;
@@ -60,27 +74,58 @@ function BoardContent({ host, layout, navigation, openSettings }: PluginScreenPr
     const id = item?.id ?? (await newDraft({})).id;
     changeDialog({ type: "create", item, id });
   });
+  const acknowledge = (id: string) => {
+    void dismiss({ id }).then(() => query.refetch()).catch((error) => setError(error.message));
+  };
+  const requestStop = (id: string) => void operate(async () => {
+    await stop({ id });
+    setNotice("已请求停止，正在等待 Zootree 的最终结果。");
+    void query.refetch();
+  });
   const submit = (request: Action) => void operate(async () => {
-    const result = await act(request).finally(() => query.refetch());
-    if (result.state === "switches" || result.state === "uncommitted") {
-      setConfirmation({ request, result });
-      return;
-    }
+    const { id } = await newDraft({});
+    const job = await act({ id, action: request });
     setConfirmation(null);
-    if (result.state === "error") {
-      setError(result.message);
-      if (request.kind !== "create" && request.kind !== "save-backlog" && request.kind !== "reopen") {
-        setDialog(null);
+    setSelected(job.id);
+    void query.refetch();
+  });
+  const handled = useRef<string | null>(null);
+  useEffect(() => {
+    const job = selectedOperation;
+    const result = job?.result;
+    if (!job || !result || handled.current === job.id) return;
+    handled.current = job.id;
+    setSelected(null);
+    if (result.state === "switches" || result.state === "uncommitted" || result.state === "preview") {
+      setConfirmation({ request: job.input, result, id: job.id });
+      if ("name" in job.input) {
+        const name = job.input.name;
+        const task = board?.workspaces.find((task) => task.name === name);
+        const kind = job.input.kind;
+        if (task && (kind === "done" || kind === "cancel" || kind === "reopen")) setDialog({ type: kind, task });
       }
       return;
     }
-    changeDialog(null);
-    if (result.agentId && navigation) navigation.openAgent({ agentId: result.agentId, serverId: host.id });
-    else if (result.workspaceId && navigation) navigation.openWorkspace({ workspaceId: result.workspaceId, serverId: host.id });
-  });
+    acknowledge(job.id);
+    if (result.state === "error") {
+      setError(result.message);
+      return;
+    }
+    if (result.state === "observed") {
+      setNotice(result.message);
+      return;
+    }
+    if (result.state === "ok") {
+      setDialog(null);
+      if (result.warnings?.length) setNotice(result.warnings.join("\n"));
+      if (result.agentId && navigation) navigation.openAgent({ agentId: result.agentId, serverId: host.id });
+      else if (result.workspaceId && navigation) navigation.openWorkspace({ workspaceId: result.workspaceId, serverId: host.id });
+    }
+  }, [selectedOperation]);
   const confirm = () => {
     if (!confirmation) return;
-    const { request, result } = confirmation;
+    const { request, result, id } = confirmation;
+    acknowledge(id);
     if (result.state === "switches" && request.kind === "done") {
       const switches = [...(request.switches ?? [])];
       for (const item of result.switches) {
@@ -90,9 +135,10 @@ function BoardContent({ host, layout, navigation, openSettings }: PluginScreenPr
       }
       submit({ ...request, switches });
     }
-    if (result.state === "uncommitted" && request.kind === "cancel") submit({ ...request, confirmed: true });
+    if (result.state === "uncommitted" && request.kind === "cancel") submit({ ...request, changes: result.changes });
+    if (result.state === "preview" && request.kind === "reopen") submit({ ...request, preview: false });
   };
-  const formProps = { busy, submit };
+  const formProps = { busy: busy || waiting, submit };
   const dialogTitle = dialog?.type === "create" ? "创建 TODO"
     : dialog?.type === "backlog" ? dialog.item ? "编辑 Backlog" : "新建 Backlog"
     : dialog?.task.title;
@@ -107,6 +153,7 @@ function BoardContent({ host, layout, navigation, openSettings }: PluginScreenPr
       <Button label="新建 Backlog" disabled={busy || !!dialog} onPress={() => changeDialog({ type: "backlog" })} />
       <Button label="新建 TODO" primary disabled={busy || !!dialog || !board || !!unavailable} onPress={() => createDraft()} />
     </Row>
+    {notice && <View accessibilityRole="alert"><Label>{notice}</Label></View>}
     {renderError && <View accessibilityRole="alert"><Label danger>{renderError}</Label></View>}
     {unavailable && <View accessibilityRole="alert" style={{ gap: 5, padding: 10, borderWidth: 1, borderColor: c.statusDanger, borderRadius: 8 }}>
       <Label bold>Zootree 不可用</Label>
@@ -115,31 +162,53 @@ function BoardContent({ host, layout, navigation, openSettings }: PluginScreenPr
       {board.diagnostics.config && <Label muted>{board.diagnostics.config}</Label>}
     </View>}
     {query.isPending && <Label muted>正在读取看板…</Label>}
-    {busy && <Label muted>正在处理任务…</Label>}
+    {busy && <Label muted>正在提交操作…</Label>}
+    {operations.length > 0 && !dialog && <View style={{ gap: 5 }}>
+      {operations.map((entry) => <Row key={entry.id}>
+        <Label muted>{"name" in entry.input ? entry.input.name : "看板操作"} · {
+          entry.result ? "已结束" : entry.operationId ? `跟踪 ${entry.operationId}` : "处理中"
+        }</Label>
+        {!entry.result && entry.operationId && <Button label="请求停止" disabled={busy} onPress={() => requestStop(entry.id)} />}
+        {entry.result && <Button label="查看结果" onPress={() => {
+          handled.current = null;
+          setSelected(entry.id);
+        }} />}
+      </Row>)}
+    </View>}
     {dialog ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 18 }}>
       <View style={{ gap: 14, padding: 14, borderRadius: 10, borderWidth: 1, borderColor: c.border,
         backgroundColor: c.surface1, maxWidth: 740, width: "100%", alignSelf: "center" }}>
         <Row>
           <View style={{ flex: 1 }}><Label bold size={18}>{dialogTitle}</Label></View>
-          <Button label="返回看板" disabled={busy} onPress={() => changeDialog(null)} />
+          <Button label="返回看板" disabled={busy} onPress={() => {
+            if (confirmation) acknowledge(confirmation.id);
+            changeDialog(null);
+          }} />
         </Row>
+        {waiting && <Row>
+          <Label muted>{selectedOperation?.operationId ? `正在跟踪 ${selectedOperation.operationId}，可先返回看板` : "等待操作开始，可先返回看板"}</Label>
+          {selectedOperation?.operationId && <Button label="请求停止" disabled={busy} onPress={() => requestStop(selectedOperation.id)} />}
+        </Row>}
         {confirmation ? <View style={{ gap: 10 }}>
-          <Label bold>{confirmation.result.state === "switches" ? "确认切换分支" : "确认丢弃未提交改动"}</Label>
+          <Label bold>{confirmation.result.state === "switches" ? "确认切换分支" : confirmation.result.state === "preview" ? "确认覆盖 worktree" : "确认丢弃未提交改动"}</Label>
           {confirmation.result.state === "switches"
             ? confirmation.result.switches.map((item) => <View key={item.repo} style={{ gap: 2 }}>
               <Label bold>{item.repo}</Label>
               <Label>当前分支 {item.current} → 目标分支 {item.target}</Label>
               <Label muted>待合入 {item.workspace_branch}</Label>
             </View>)
-            : <Label>以下仓库有未提交改动。继续将删除这些改动。{confirmation.result.repos.join("、")}</Label>}
+            : confirmation.result.state === "preview"
+              ? <><Label danger>覆盖会删除所列路径内的未提交和未跟踪文件。</Label>
+                {confirmation.result.lines.map((line, index) => <Label key={index}>{line}</Label>)}</>
+              : <Label>继续会删除以下仓库中已确认的未提交改动。{confirmation.result.changes.map((change) => change.repo).join("、")}</Label>}
           <Row>
-            <Button label="退出操作" disabled={busy} onPress={() => changeDialog(null)} />
-            <Button label={confirmation.result.state === "switches" ? "确认切换并继续" : "确认丢弃并取消"}
+            <Button label="退出操作" disabled={busy} onPress={() => { acknowledge(confirmation.id); changeDialog(null); }} />
+            <Button label={confirmation.result.state === "switches" ? "确认切换并继续" : confirmation.result.state === "preview" ? "确认覆盖并重开" : "确认丢弃并取消"}
               primary disabled={busy} onPress={confirm} />
           </Row>
         </View> : <>
           {dialog.type === "backlog" && <DraftForm {...formProps} type="backlog" item={dialog.item} id="" repos={[]} />}
-          {dialog.type === "create" && <DraftForm {...formProps} type="create" item={dialog.item} id={dialog.id} repos={board?.repos ?? []} />}
+          {dialog.type === "create" && <DraftForm {...formProps} type="create" item={dialog.item} id={dialog.id} repos={board?.repos ?? []} reposError={board?.reposError} />}
           {dialog.type === "start" && <StartForm {...formProps} task={dialog.task} />}
           {dialog.type === "done" && <DoneForm {...formProps} task={dialog.task} />}
           {dialog.type === "cancel" && <CancelForm {...formProps} task={dialog.task} />}
@@ -169,7 +238,7 @@ function BoardContent({ host, layout, navigation, openSettings }: PluginScreenPr
                 <Button label="移到 TODO" disabled={busy || !!unavailable} onPress={() => createDraft(item)} />
               </Row>
             </View>)}
-            {tasks.map((task) => <TaskCard key={task.name} task={task} busy={busy} submit={submit} show={changeDialog} />)}
+            {tasks.map((task) => <TaskCard key={task.name} task={task} busy={busy || operations.some((job) => !job.result && "name" in job.input && job.input.name === task.name)} submit={submit} show={changeDialog} />)}
           </ScrollView>
         </View>;
       })}

@@ -20,6 +20,7 @@ export const diagnostics = z.object({
   error: z.string().nullable(),
 });
 const followUp = z.enum(["launch", "reopen", "archive"]);
+export const cancelChange = z.object({ repo: name, fingerprint: z.string() });
 const card = workspace.extend({
   inReview: z.boolean(), workspaceId: z.string().nullable(), agentId: z.string().nullable(),
   followUp: followUp.nullable(),
@@ -41,23 +42,35 @@ export const action = z.discriminatedUnion("kind", [
     push: z.boolean(), force: z.boolean(), switches: z.array(branchSwitch).optional(),
   }),
   workspaceAction.extend({
-    kind: z.literal("cancel"), clean: z.boolean(), confirmed: z.boolean().optional(),
+    kind: z.literal("cancel"), clean: z.boolean(), changes: z.array(cancelChange).optional(),
   }),
   workspaceAction.extend({
     kind: z.literal("reopen"), from: z.array(z.string()).optional(),
-    overwrite: z.array(name).optional(),
+    overwrite: z.array(name).optional(), preview: z.boolean().optional(),
   }),
 ]);
-const outcome = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("ok"), workspaceId: z.string().optional(), agentId: z.string().optional() }),
+export const outcome = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("ok"), workspaceId: z.string().optional(), agentId: z.string().optional(), warnings: z.array(z.string()).optional() }),
   z.object({ state: z.literal("error"), message: z.string() }),
   z.object({ state: z.literal("switches"), switches: z.array(branchSwitch) }),
-  z.object({ state: z.literal("uncommitted"), repos: z.array(name) }),
+  z.object({ state: z.literal("uncommitted"), changes: z.array(cancelChange) }),
+  z.object({ state: z.literal("preview"), lines: z.array(z.string()) }),
+  z.object({ state: z.literal("running"), operationId: z.string(), message: z.string().optional() }),
+  z.object({ state: z.literal("observed"), message: z.string() }),
 ]);
+
+export const boardOperation = z.object({
+  id: z.string().uuid(),
+  input: action,
+  operationId: z.string().optional(),
+  result: outcome.optional(),
+});
+export type BoardOperation = z.infer<typeof boardOperation>;
 
 export const boardRpc = defineRpc({
   name: "board.read", input: z.object({}),
-  output: z.object({ diagnostics, backlog: z.array(backlogItem), workspaces: z.array(card), repos: z.array(repo) }),
+  output: z.object({ diagnostics, backlog: z.array(backlogItem), workspaces: z.array(card), repos: z.array(repo),
+    reposError: z.string().nullable(), operations: z.array(boardOperation) }),
 });
 export const branchesRpc = defineRpc({
   name: "board.branches", input: z.object({ name }),
@@ -67,7 +80,15 @@ export const detailRpc = defineRpc({
   name: "board.detail", input: z.object({ name }),
   output: detail,
 });
-export const actionRpc = defineRpc({ name: "board.act", input: action, output: outcome });
+export const actionRpc = defineRpc({
+  name: "board.act", input: z.object({ id: z.string().uuid(), action }), output: boardOperation,
+});
+export const stopOperationRpc = defineRpc({
+  name: "board.operation-stop", input: z.object({ id: z.string().uuid() }), output: z.object({}),
+});
+export const dismissOperationRpc = defineRpc({
+  name: "board.operation-dismiss", input: z.object({ id: z.string().uuid() }), output: z.object({}),
+});
 export const skillProvider = z.enum(["codex", "claude"]);
 export const skillRpc = defineRpc({
   name: "skill.manage", input: z.object({ provider: skillProvider, install: z.boolean() }),

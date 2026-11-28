@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { draft } from "../shared/rpc.ts";
+import { boardOperation, draft, name } from "../shared/rpc.ts";
 
 const taskState = z.object({
   createdAt: z.string(),
@@ -17,10 +17,22 @@ const taskState = z.object({
   model: z.string().optional(),
   followUp: z.enum(["launch", "reopen", "archive"]).optional(),
 });
+const trackedOperation = boardOperation.extend({
+  dispatched: z.boolean().optional(),
+  observing: z.boolean().optional(),
+});
+export type TrackedOperation = z.infer<typeof trackedOperation>;
+const creation = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("dispatching") }),
+  z.object({ status: z.literal("accepted"), operationId: z.string() }),
+  z.object({ status: z.literal("created"), name }),
+]);
 const boardState = z.object({
   version: z.literal(1),
   backlog: z.array(draft.extend({ id: z.string().uuid() })),
   tasks: z.record(z.string(), taskState),
+  creations: z.record(z.string(), creation).default({}),
+  operations: z.array(trackedOperation).default([]),
 });
 export type TaskState = z.infer<typeof taskState>;
 type BoardState = z.infer<typeof boardState>;
@@ -32,7 +44,7 @@ export class State {
     try {
       return boardState.parse(JSON.parse(readFileSync(this.path, "utf8")));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, backlog: [], tasks: {} };
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, backlog: [], tasks: {}, creations: {}, operations: [] };
       throw new Error(`无法读取看板数据 ${this.path}（${error instanceof Error ? error.message : String(error)}）`);
     }
   }

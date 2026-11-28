@@ -15,8 +15,8 @@ export function workspaceTarget(task: Task) {
   return { name: task.name, createdAt: task.created_at };
 }
 
-export function DraftForm({ type, item, id, repos, busy, submit }: FormProps & {
-  type: "backlog" | "create"; item?: Backlog; id: string; repos: Board["repos"];
+export function DraftForm({ type, item, id, repos, reposError, busy, submit }: FormProps & {
+  type: "backlog" | "create"; item?: Backlog; id: string; repos: Board["repos"]; reposError?: string | null;
 }) {
   const [title, setTitle] = useState(item?.title ?? "");
   const [description, setDescription] = useState(item?.description ?? "");
@@ -33,7 +33,7 @@ export function DraftForm({ type, item, id, repos, busy, submit }: FormProps & {
     <Field label="描述" value={description} onChange={setDescription} multiline />
     {type === "create" && <>
       <Label bold>仓库和目标分支</Label>
-      {repos.length === 0 && <Label muted>使用 Zootree CLI 登记仓库后，刷新看板。</Label>}
+      {reposError ? <Label danger>{reposError}</Label> : repos.length === 0 && <Label muted>使用 Zootree CLI 登记仓库后，刷新看板。</Label>}
       {repos.map((repo) => <RepoPicker key={repo.name} repo={repo}
         selected={selected.find((entry) => entry.name === repo.name)?.target_branch}
         setBranch={(branch) => setBranch(repo.name, branch)} />)}
@@ -146,6 +146,7 @@ export function ReopenForm({ task, busy, submit }: FormProps & { task: Task }) {
   const [showOptions, setShowOptions] = useState(false);
   const [from, setFrom] = useState("");
   const [overwrite, setOverwrite] = useState("");
+  const overwriteRepos = overwrite.split("\n").map((line) => line.trim()).filter(Boolean);
   return <View style={{ gap: 9 }}>
     <Label>恢复 worktree 并打开 Paseo 工作区。你可以在工作区里开始新会话。</Label>
     <Button label={showOptions ? "收起恢复选项" : "显示恢复选项"} onPress={() => setShowOptions(!showOptions)} />
@@ -153,9 +154,9 @@ export function ReopenForm({ task, busy, submit }: FormProps & { task: Task }) {
       <Field label="缺失分支的来源（current 或 仓库:分支，每行一项）" value={from} onChange={setFrom} multiline />
       <Field label="允许覆盖占用路径的仓库（每行一项）" value={overwrite} onChange={setOverwrite} multiline />
     </>}
-    <Button label="确认重开任务" primary disabled={busy} onPress={() => submit({
+    <Button label={overwriteRepos.length ? "预览恢复计划" : "确认重开任务"} primary disabled={busy} onPress={() => submit({
       kind: "reopen", ...workspaceTarget(task), from: from.split("\n").map((line) => line.trim()).filter(Boolean),
-      overwrite: overwrite.split("\n").map((line) => line.trim()).filter(Boolean),
+      overwrite: overwriteRepos, preview: overwriteRepos.length > 0,
     })} />
   </View>;
 }
