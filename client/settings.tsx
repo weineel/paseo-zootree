@@ -4,13 +4,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { View } from "react-native";
 import { boardRpc, skillProvider, skillRpc, type SkillProvider } from "../shared/rpc.ts";
-import { Label, Theme } from "./ui.tsx";
+import { Label, Surface, useUi } from "./ui.tsx";
+import { tokens } from "./design-system.ts";
 
-export function SettingsScreen({ theme, host }: PluginSurfaceProps) {
-  return <Theme.Provider value={theme}><SettingsContent hostId={host.id} /></Theme.Provider>;
+export function SettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
+  return <Surface theme={theme} layout={layout} fill={false}><SettingsContent key={host.id} hostId={host.id} /></Surface>;
 }
 
 function SettingsContent({ hostId }: { hostId: string }) {
+  const ui = useUi();
   const [provider, setProvider] = useState<SkillProvider>("codex");
   const manage = useRpc(skillRpc);
   const board = useRpc(boardRpc);
@@ -25,7 +27,7 @@ function SettingsContent({ hostId }: { hostId: string }) {
     queryKey: ["zootree", "board", hostId], queryFn: () => board({}), select: (result) => result.diagnostics,
   });
   const skill = check.data;
-  return <View style={{ gap: 18 }}>
+  return <View style={{ width: "100%", maxWidth: tokens.control.maxFormWidth, alignSelf: "center", paddingHorizontal: ui.compact ? tokens.space.md : 20, paddingVertical: tokens.space.lg, gap: tokens.space.section }}>
     <SettingsSection title="安装 Zootree 使用技能">
       <SettingsCard>
         <SettingsSelect label="Agent" value={provider} disabled={install.isPending}

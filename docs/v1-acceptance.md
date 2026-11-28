@@ -1,5 +1,7 @@
 # 首版验收记录
 
+> 本文保留首版的环境与观察结果，不代表当前 UI。后续五泳道及响应式改版的结果见 [UI/UX 验收](ui-ux-acceptance.md)。
+
 2026-11-27 在本机 macOS arm64 验收。使用实际的 Paseo Desktop 和 daemon 0.17.5、Zootree 0.2.3、Apple Git 2.39.5 和 Node.js 24.22.1。所有任务和技能安装均使用专用测试目录、两个临时 Git 仓库以及隔离的 Paseo 与 Zootree 配置。
 
 Paseo daemon 进程通过 `/tmp/zp-v1.bgLSyL/bin/zootree` 执行 Zootree。该文件指向 `/Users/lijufeng/.local/share/mise/installs/cargo-zootree/latest/bin/zootree`。实际插件连接诊断显示 0.2.3 和隔离配置 `/tmp/zp-v1.bgLSyL/home/.config/zootree/config.toml`。

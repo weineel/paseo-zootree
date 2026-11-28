@@ -4,6 +4,19 @@
 
 ## 术语
 
+**任务泳道**
+
+看板中按任务阶段归组的区域，包括 Backlog、TODO、In Progress、Done 和 Cancel。泳道表达任务阶段，不等同于 Paseo Agent 的运行状态。
+
+**Backlog 草稿**
+
+尚未创建为 Zootree 任务的标题和描述，可编辑、删除或转为 TODO。
+_避免_：已创建的工作区
+
+**Zootree 操作**
+
+一次创建、启动、完成、取消或重开任务的执行过程，可以跟踪其进度与结果。请求停止该操作不同于停止 Paseo Agent 的会话。
+
 **Zootree 工作区名**
 
 在 Zootree 中标识工作区的短名称，沿用 CLI 生成的双词名，例如 `tall-dawn`。

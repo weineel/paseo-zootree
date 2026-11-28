@@ -1,0 +1,61 @@
+import type { Action, Board, BoardOperation, Outcome } from "../../shared/rpc.ts";
+
+export type RpcDefinition = { name: string };
+export const navigations: string[] = [];
+export const actions: Action[] = [];
+const task = (name: string, status: Board["workspaces"][number]["status"], title: string) => ({
+  name, title, status, workspace_dir: `/fixtures/workspaces/${name}`, branch: `zootree/${name}`,
+  created_at: "2026-11-28T00:00:00Z", repos: [{ name: "app", target_branch: "main" }, { name: "api", target_branch: "develop" }, { name: "shared", target_branch: "main" }],
+  inReview: status === "in_progress", workspaceId: status === "in_progress" ? `workspace-${name}` : null, agentId: null, followUp: null,
+});
+export const board: Board = {
+  diagnostics: { path: "/fixtures/bin/zootree", version: "0.2.3", config: "/fixtures/zootree/config.toml", error: null },
+  backlog: [{ id: "00000000-0000-4000-8000-000000000001", title: "梳理后续任务和交付计划", description: "这是一份尚未创建工作区的草稿。保留多仓目标分支，并在手机上流畅地管理任务。" }],
+  workspaces: [task("swift-river", "pending", "完善多仓工作区的启动流程"), task("calm-forest", "in_progress", "调整跨端布局与详情交互"), task("clear-dawn", "done", "完成任务状态同步"), task("still-cove", "canceled", "尝试新的导航方案")],
+  repos: [{ name: "app", path: "/fixtures/app", default_target_branch: "main" }, { name: "api", path: "/fixtures/api", default_target_branch: "develop" }],
+  reposError: null, operations: [],
+};
+export let refresh = () => {};
+export function onRefresh(fn: () => void) { refresh = fn; }
+let pending = false;
+let requestDelay = 0;
+export function setPending(value: boolean) { pending = value; }
+export function setRequestDelay(value: number) { requestDelay = value; }
+export function finishOperation(result: Outcome) {
+  const entry = board.operations.findLast((job) => !job.result);
+  if (entry) entry.result = result;
+  refresh();
+}
+
+export async function rpc(name: string, raw: unknown): Promise<unknown> {
+  const input = raw as Record<string, unknown>;
+  if (name === "board.read") return structuredClone(board);
+  if (name === "board.draft-id") return { id: crypto.randomUUID() };
+  if (name === "board.branches") return { branches: ["main", "develop", "feature/mobile"], error: null };
+  if (name === "board.detail") {
+    const entry = board.workspaces.find((item) => item.name === input.name);
+    return { ...entry, description: "保留现有多仓生命周期，通过五个泳道查看任务。这里是完整的任务描述和工作区信息。" };
+  }
+  if (name === "board.act") {
+    if (requestDelay) await new Promise((resolve) => setTimeout(resolve, requestDelay));
+    const action = input.action as Action;
+    actions.push(action);
+    let result: Outcome = { state: "ok" };
+    if (action.kind === "done" && !action.switches?.length) result = { state: "switches", switches: [{ repo: "app", current: "main", target: "develop", workspace_branch: "zootree/calm-forest" }] };
+    if (action.kind === "open") result = { state: "ok", workspaceId: `workspace-${action.name}` };
+    if (action.kind === "start") result = { state: "ok", workspaceId: `workspace-${action.name}`, agentId: `agent-${action.name}` };
+    const job: BoardOperation = { id: input.id as string, input: action, ...(pending ? { operationId: "fixture-operation" } : { result }) };
+    if (action.kind === "save-backlog" && !pending) {
+      const old = board.backlog.find((item) => item.id === action.id);
+      if (old) Object.assign(old, { title: action.title, description: action.description });
+      else board.backlog.push({ id: crypto.randomUUID(), title: action.title, description: action.description });
+    }
+    if (action.kind === "delete-backlog" && !pending) board.backlog = board.backlog.filter((item) => item.id !== action.id);
+    board.operations.push(job);
+    return structuredClone(job);
+  }
+  if (name === "board.operation-dismiss") { board.operations = board.operations.filter((item) => item.id !== input.id); return {}; }
+  if (name === "board.operation-stop") return {};
+  if (name === "skill.manage") return { status: input.install ? "installed" : "missing", path: `/fixtures/${input.provider}/skills/zootree-usage`, version: "v0.2.3", message: input.install ? "官方技能已安装。请在新会话中检查。" : "尚未安装官方技能。" };
+  throw new Error(`Unexpected external RPC: ${name}`);
+}

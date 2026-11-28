@@ -1,5 +1,7 @@
 # zootree-paseo 首版执行目标
 
+> 本文保留首版执行目标。2026-11-28 的 UI/UX 修订以 [设计系统](docs/design-system.md) 为准：导航名为 Zootree，移除评审列及其操作入口，保留历史数据兼容。
+
 实现可安装的 `zootree-paseo` 插件。用户能在 Paseo 的独立看板创建多仓任务，为每个仓库选择目标分支，启动 Paseo 原生 Agent，并完成、取消或重开任务。用户也能从插件设置为 Codex 或 Claude Code 安装官方 `zootree-usage`。完成条件是用真实 Paseo 和 Zootree 跑通下文的验收场景。
 
 [首版待办](docs/v1-backlog.md)记录已确认的范围与依赖。交付提供本地目录安装和 Git 安装说明。首版使用 daemon 主机上已安装的 Zootree，内置 Zootree 可执行文件、迁移 Orca 看板历史和提交 Paseo 插件市场均留到后续。

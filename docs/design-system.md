@@ -1,0 +1,147 @@
+# Zootree 设计系统
+
+状态：已实现，平台验证见 [验收记录](ui-ux-acceptance.md)。更新日期：2026-11-28。Q1–Q15 已接受，第三轮明确移除评审列，最终为五泳道。决策过程见 [UI/UX 对齐记录](ui-ux-alignment.md)。
+
+## 目标与适用范围
+
+除明确移除评审列及其操作入口外，保持现有功能，以 better-paseo 当前 Tasks 实现为主要基准，设计文档辅助解释意图，改善响应式与移动端体验。适用于插件内看板、详情、创建及生命周期表单、插件设置；设计目标覆盖 Desktop/Web、iOS/Android 手机和平板。上述范围于第一轮确认。
+
+采用 Backlog、TODO、In Progress、Done、Cancel 五泳道；旧评审标记任务按实际状态归入进行中。保留多仓目标分支、任务生命周期、确认、结果跟踪和恢复能力；看板级搜索/过滤/排序、Agent 权限处理等新增能力留到后续。各端实际验收覆盖须分别记录。
+
+本文面向后续界面迭代。领域术语见 [GLOSSARY.md](../GLOSSARY.md)；不把组件实现细节写入术语表。
+
+产品命名已确认：侧栏入口和对应页面标题统一使用 `Zootree`，不带“看板”。插件设置可保留 `Zootree 设置`；“看板”是布局描述，不是导航名称的一部分。用户明确要求的该项已落实到源码。
+
+## 参考基线
+
+固定提交：[`cf97c28f093e7ebf860ab0655456e53abac60f74`](https://github.com/RoundRedDot/better-paseo/tree/cf97c28f093e7ebf860ab0655456e53abac60f74)。
+
+- [设计规范](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/docs/design.md)。
+- [Tasks 布局与交互](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/docs/tasks-board.md)。
+- 文档与代码已有差异，见 [差异表](ui-ux-alignment.md#参考文档与实现的差异)；本项目按下方已确认的数值基线及适配差异实施。
+
+## 视觉方向
+
+已确认：视觉与交互尽量贴近当前 Tasks 实现，主题色继续来自宿主。对应方向为紧凑工具栏、清晰泳道层级、低干扰表面、细边框和分层卡片。
+
+已确认：卡片精简信息，完整内容与次要操作进入详情/菜单；桌面悬停或键盘聚焦显示快捷操作，触屏常显主操作和更多入口。详情与操作表单分开承载。具体裁剪、状态恢复、操作连续性和 token 适配已在第三轮 Q10–Q14 接受。
+
+## 已确认的布局与基础交互
+
+| 场景 | 已定规则 |
+| --- | --- |
+| 桌面/平板看板 | 五泳道按现有顺序横向排列，保持可读列宽，通过横向滚动容纳；窄平板保持多列 |
+| 手机看板 | 仅宿主 compact 切为手机布局，一次一个泳道；顶部带计数的状态标签可横滚，支持左右滑动切换 |
+| 详情 | 按可用空间在右侧并排、浮层、底部面板之间适配 |
+| 操作表单 | 创建、编辑、启动、完成、取消、重开使用独立面板；桌面居中、手机全高，主提交区固定在底部 |
+| 卡片 | 单击/点按查看详情；已有打开工作区入口可用时，双击或 Enter 执行该操作 |
+| 键盘 | 方向键/J/K/H/L 导航，Space 切换详情，Esc 关闭当前层；输入控件保留自己的键盘行为，不新增搜索快捷键或拖拽流转 |
+| 菜单 | 右键或长按打开同一任务的操作菜单；触屏始终有显式更多入口 |
+
+上述规则来自 Q5–Q8，泳道数按 N2 修订为五个；关闭保护、确认流程和视图恢复已由 Q10/Q12/Q13 补齐。Esc 不无条件丢弃内容或终止操作。
+
+## 设计 token 结构
+
+下表确定本项目 token 的职责。共享数值的代码唯一来源是 [`client/design-system.ts`](../client/design-system.ts)：`tokens` 定义字阶、间距、圆角、控件、泳道、详情和动效，`palette(theme.colors)` 生成主题语义色。`client/ui.tsx` 负责平台缩放、输入能力、减弱动效与基础控件；`client/layout-model.ts` 负责五泳道与断点迟滞。组件局部的排版组合不另建主题体系。
+
+| 类别 | token | 参考事实 | 本项目状态 |
+| --- | --- | --- | --- |
+| 主题色 | `color.surface.*`、`color.text.*`、`color.border`、`color.accent.*`、`color.status.*` | 由宿主主题驱动；当前项目 SDK 已提供主题色字段 | 保留主题能力；具体语义按下方基线映射 |
+| 卡片状态 | `card.rest`、`card.current`、`card.failed`、`card.highlighted` | 参考按表面与主题色混合，highlighted > current > failed > rest；hover 不替换状态填色 | 采用下方混色基线 |
+| 字阶 | `type.small`、`type.body`、`type.heading.*`、`type.mono` | Tasks 基础字号 12/14/16/18/20/22；对应行高 16/20/22/26/28/30，小字换行另用 18 | Q9 已定参考默认字阶、Web 基准 14/原生 15、平台字体与原生缩放 |
+| 间距 | `space.*`、`inset.board`、`inset.card`、`gap.actions` | 参考基础间距常见 4/8/12/16，24 用于设置分节；看板组件仍有各自几何量 | 本项目空间阶梯与组件按下方基线映射 |
+| 圆角 | `radius.card`、`radius.lane`、`radius.detail`、`radius.control`、`radius.menu` | 参考文档分别为 8/5/12/6/12；sheet 有文档/代码冲突 | 采用下方代码基线 |
+| 线条与阴影 | `border.hairline`、`border.action`、`elevation.*` | 参考区分 hairline、按钮 0.5、状态/分隔线和不同表面阴影 | 采用 hairline 与 action 0.5，按像素密度显示 |
+| 控件与命中区 | `control.*`、`target.pointer`、`target.touch` | 参考对桌面、触屏、手机区分可见尺寸和实际命中区，不能用一个 44 代替所有尺寸 | 参考可见尺寸；触屏实际命中区至少44 |
+| 图标 | `icon.*`、`gap.iconLabel` | 参考使用统一线性图标与文字间距，不把品牌标识当通用操作图标 | 图标源、尺寸及语义按下方基线映射 |
+| 布局 | `lane.width.*`、`detail.width.*`、`breakpoint.*`、`sheet.detent.*` | 参考看板详情进入内嵌 1020、退出 996；进入浮层 784、退出至 sheet 760；半高比例 0.58 | 采用下方断点与迟滞，按五泳道计算可用宽度 |
+| 动效 | `motion.duration.*`、`motion.easing`、`motion.reduced` | 参考短时减速，不弹跳；减少动态效果时去掉位移/缩放等运动，可保留短淡变 | 采用下方动效基线与减少动态效果规则 |
+| 层级 | `layer.*` | 看板、详情、菜单、操作确认需明确覆盖与事件边界 | 页面 < 详情 < 菜单 < 操作表单 < 退出/业务确认 |
+
+字阶与缩放来源：[type-ramp.ts](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/type-ramp.ts#L6-L16)、[typography.tsx](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/typography.tsx#L7-L68)。表面、尺寸和动效的参考描述见 [design.md 基础规范](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/docs/design.md#L49-L184)，看板断点见 [sidebar-model.ts](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/board/sidebar-model.ts#L12-L70)。
+
+### 可审阅的数值基线
+
+以下数值从固定提交的 Tasks 源码提取，第三轮 Q14 已接受，按注明的本项目差异实施。所有尺寸是逻辑点，不是物理像素；按压命中区与可见控件尺寸分别定义。
+
+| token / 组件 | 基线值与规则 |
+| --- | --- |
+| `type.small/body/lg/xl/2xl/3xl` | 字号 12/14/16/18/20/22，行高 16/20/22/26/28/30，小字多行用 18；Web scale=1，原生默认 scale=15/14；字号/行高乘比例后取整 |
+| `type.mono` | Web `ui-monospace, SFMono-Regular, Menlo, monospace`；iOS `Menlo`；Android `monospace` |
+| `card.padding.pointer` | 左右 12、顶部 10、底部 12，标题上间距 5、区块间距 10 |
+| `card.padding.compact` | 左右 14、顶部 12、底部 14，标题上间距 6、区块间距 12 |
+| `card.title` | Web 14/20；原生非 compact 12/18 再乘原生比例；compact 14/20 再乘对应比例 |
+| `card.radius / lane.radius / detail.radius / menu.radius` | 8 / 5 / 12 / 12 |
+| `lane.width / lane.gap / board.inset` | 参考默认滚动宽 300、最大 340，空间不足时可适配至 260；泳道距 8、看板左右 12；用于五泳道时重新核算总宽，不照用参考四列总宽。此处不引入原项目的宽度设置或折叠功能 |
+| `list.cardGap` | 卡片间 12；compact 列表顶部/左右 12；非 compact 原生泳道左右 8，Web 需单独预留滚动条区域 |
+| `detail.width` | 默认 380、最小 260、最大 800、外间距 12；平板浮层默认 340、最小 210、最大 480 |
+| `detail.breakpoint` | 内嵌进入 1020/退出 996；浮层进入 784/向 sheet 退出 760；保留 24 的迟滞区间，避免阈值附近抖动 |
+| `sheet.detent / sheet.grabber` | 非 compact 窄窗自有 BoardSheet 半高 0.58、全高保留顶部 8；外框圆角 0、手柄 32×3/圆角 1.5。手机详情使用宿主 Modal，不把自有 BoardSheet 外壳值强加给宿主 |
+| `action.visibleHeight / action.radius` | 参考卡片操作 Web 26、原生平板 28、compact 至少 32；参考圆角 6/compact 7，图文距 4，边线 0.5；Q14 已确定本项目触屏实际命中区至少 44，不能仅把小按钮 hitSlop 扩大到相互重叠 |
+| `form.field / form.submit` | 借鉴参考重命名/问答表单：输入圆角 8、左右内边距 12、最小高 44；主提交 solid accent、禁用透明度 0.5。表单字段与业务默认值继续使用本项目现有合同 |
+| `surface.page / surface.lane / surface.card` | 页面 `surface0`；浅色泳道 `mix(surface1,surface2,.5)`、深色 `surface1`；卡片浅色 `surface0`、深色 `surface2` |
+| `card.current / card.highlight / card.failed` | current 混 accent 7%浅/10%深、边框混 accent45%；highlight 8%/12%；failed 混 danger5%/8%、边框35%/40%；优先 highlight > current > failed > rest |
+| `control.hover / control.press` | 实际底色混 foreground 5%/8%；禁用不响应。卡片桌面悬停主要加强阴影，保留选中/失败状态底色；compact 按住/菜单打开的填色独立表达 |
+| `card.shadow` | 浅色静止 `0 1 2`/6%、悬停 `0 2 6`/14%；深色分别18%/38% |
+| `focus.card` | Web foregroundMuted 1px 外描边、外移 2；焦点与 accent 选中分别表达，焦点不加过渡 |
+| `tooltip` | 仅有悬停能力时显示，延迟400ms；参考 Tasks padding8×4、字号12/16、圆角8、距锚点4/视口边缘6；按下/滚动关闭。触屏依靠可见名称和无障碍标签 |
+| `motion` | 减速 `cubic-bezier(.2,0,0,1)`；泳道重排240ms、跨列300ms、离开160ms；手机切换进入200/退出120ms、位移24；自有 BoardSheet 当前打开240ms。Q14 已确定卡片不缩放，入场保留淡变/平移即可 |
+| `motion.reduced` | 无位移/缩放，计数直接更新，自有 sheet 直接定位，骨架静止；至多保留短时颜色/透明度变化 |
+
+几何证据：[卡片 metrics](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/cards/task-card.tsx#L264-L316)、[泳道布局](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/board/navigation.ts#L162-L258)、[操作按钮](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/cards/action-style.ts#L5-L56)、[参考问答表单](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/cards/question-dialog.tsx#L128-L177)。
+
+状态与动效证据：[卡片混色](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/cards/tokens.ts#L218-L272)、[焦点](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/cards/task-card.tsx#L800-L833)、[Tasks tooltip](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/cards/card-hints.tsx#L163-L245)、[看板动效](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/board/board-style.ts#L108-L144)。参考的新卡入场包含 `.985→1` 缩放，Q14 的本项目规范去掉此缩放；这是明确的有意差异，不将参考代码表述为全程无缩放。
+
+### 宿主适配的实际边界
+
+当前安装的 `@getpaseo/plugin` 0.17.5 的 `PluginTheme` 类型只提供颜色，没有正式的字体/字号字段。参考项目先探测可选的 `theme.typography`，缺失时通过兼容层读取宿主私有本机设置，取得 UI 基准字号；Tasks 正文字体没有统一强制为 Inter，路径等另用平台等宽字体。
+
+参考的私有存储适配不是 SDK 已有功能；Q9 已明确本项目不采用该依赖。参考来源：[host-appearance-shim.ts](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/ui/tokens/host-appearance-shim.ts#L1-L53)。
+
+Q9 已确认先采用 Tasks 默认字阶，Web 基准 14、原生基准 15；使用平台字体和原生文字缩放，不新增字号设置，不读取私有存储。代价是暂不实时跟随 Paseo 自定义 UI 字号；待正式接口可用后再接入。
+
+### 已实现的宿主映射与有意差异
+
+- 状态颜色：Backlog/Cancel 使用宿主弱文字色，TODO 使用灰蓝，In Progress 使用蓝色，Done 使用宿主成功色。卡片选中、菜单高亮和错误色按上表混色；键盘焦点独立于选中。
+- 详情与菜单在手机上使用 SDK `Modal`；0.17.5 的 compact Modal 默认为 65%/90% 两档，安全区和 sheet 手势由宿主处理。自定义的主题和布局 Context 必须在 `Modal.Content` 内通过 `ModalScope` 传入，不能假设宿主的独立渲染层保留它们。
+- 操作表单使用稳定的 React Native Modal 树：桌面居中、宽度不超过 740、高度 85%，手机全高；仅正文滚动，footer 固定。SDK 0.17.5 不暴露手机 snap point 设置，不能用宿主默认的 65% sheet 达成表单全高。原生使用 SafeAreaView、系统状态栏/导航栏边界与 KeyboardAvoidingView，仍须在原生设备核对键盘和安全区。
+- 未保存退出确认在同一个表单容器中切换内容，隐藏但保留表单实例；不叠加第二个宿主 Modal。尺寸变化只调整布局，不重建表单树。
+- 当前 Web 实现卡片入场淡变/平移、列内重排 240ms、跨列 300ms、手机泳道切换 200ms、自有详情面板 240ms。参考的离场 160ms 是参考基线；本版移除节点直接更新，不保留用于离场动画的副本。所有卡片无缩放，减少动态效果时禁用这些位移动画。原生列表重排未另接原生布局动画，分页使用系统滚动。
+- 不引入参考项目的字体私有存储、列宽设置或折叠功能。当前会话的位置记忆存在客户端内存中，按主机隔离，不跨设备或承诺应用重启恢复。
+
+## 状态与操作规则
+
+以下规则在第三轮确认，泳道和评审行为按 N2 修订，覆盖前两轮相应历史约定。
+
+| 场景 | 已确认规则 |
+| --- | --- |
+| 默认泳道与恢复（Q10） | 首次优先进行中、TODO、Backlog、Done、Cancel 的首个非空泳道，全空选 TODO；当前客户端会话按主机记忆视图位置，自动刷新不切走 |
+| 卡片主操作（Q11） | Backlog 转 TODO、TODO 启动、进行中打开工作区、结束任务重开；有待补偿的失败后续步骤时优先专用重试 |
+| 信息裁剪（Q11） | 标题最多两行、仓库最多两项加其余数量、Backlog 描述最多两行；完整信息进详情，异常及处理中提示不隐藏 |
+| 表单退出（Q12） | 各种关闭入口统一检查是否修改；有修改则继续编辑/放弃修改，尺寸变化保留输入；返回后恢复焦点 |
+| 长耗时与确认（Q13） | 离开不停止，进度/结果可回看；保留既有分阶段业务确认，避免遮罩/下拉误关；显式退出不继续执行 |
+| 触屏与动效（Q14） | 触屏实际命中区至少 44，适应大字；卡片不缩放，减少动态效果时无位移/缩放 |
+
+## 响应式与交互验收场景
+
+| 场景 | 需要验证的规则 |
+| --- | --- |
+| 桌面与宽 Web | 五泳道宽度/滚动、工具栏收纳、详情是否共存、单击/双击、键盘焦点/选择、菜单 |
+| 平板与窄 Web | 可用空间与宿主侧栏影响、触屏操作常显、详情浮层或 sheet、横竖屏连续性 |
+| 手机 | 五泳道标签可见性/滚动、点按与滑动、默认泳道、卡片信息裁剪、详情与表单容器 |
+| 表单编辑 | 新建/编辑/启动/完成/取消/重开各自的信息布局、软键盘、主操作位置、关闭后的内容保留 |
+| 返回与焦点 | 返回、Esc、Android 返回键、点击外部/下拉关闭、退出表单、返回后的焦点与滚动 |
+| 异步过程 | 提交、跟踪、先返回看板、再次打开、待确认、请求停止、结果与专用重试的连续性 |
+| 主题与可访问性 | 深浅主题、大字号、文字溢出、控件标签与状态、减少动态效果、安全区 |
+
+每个已定交互应补充具体场景：“在什么状态，执行什么输入，看到什么结果，焦点/选择/滚动如何变化”。暂不把参考项目的 Agent 权限、停止、统计等映射为本项目的新功能。
+
+## 后续迭代与验收
+
+后续迭代遵守以下规则：
+
+- 共享 token 数值由统一代码来源维护，组件引用对应语义 token；文档记录用途、状态和例外，不在各组件另写一套相同的字阶、断点或组件尺寸。
+- 新组件需说明在桌面、窄窗、手机与平板的呈现和输入方式；悬停操作须有触屏入口。
+- 调整 token、断点或交互时，同步修改本文及对应验收场景，并注明与参考项目的有意差异。
+- 视觉与交互验收应包括真实宿主、深浅主题、窄宽切换、大字、多仓长内容、表单软键盘和异步操作返回场景；本轮使用隔离 Desktop/Web 宿主及手机/平板浏览器；原生 iOS/Android 按 Q15 明确列待验收。
+- 类型检查和逻辑测试不能替代实际 UI 验收；浏览器窄窗也不能替代 iOS/Android 真机或模拟器验收。交付时分别记录完成、未完成和访问受限项。

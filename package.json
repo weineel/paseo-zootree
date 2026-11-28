@@ -15,16 +15,22 @@
     "shared/"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=ExperimentalWarning --experimental-transform-types --test tests/*.test.ts"
+    "typecheck": "tsc --noEmit && tsc -p tests/ui/tsconfig.json --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-transform-types --test tests/*.test.ts",
+    "test:ui": "playwright test"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.17.5",
+    "@playwright/test": "^1.65.1",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^22",
     "@types/react": "~19.2.0",
+    "@types/react-dom": "19.1",
+    "esbuild": "^0.28.2",
     "react": "19.1.0",
+    "react-dom": "^19.1.0",
     "react-native": "0.81.5",
+    "react-native-web": "^0.21.4",
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   },

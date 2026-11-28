@@ -1,5 +1,7 @@
 # zootree-paseo 首版待办
 
+> 本文保留首版待办；后续 UI/UX 修订见 [设计系统](design-system.md) 与 [本轮验收](ui-ux-acceptance.md)。评审列和评审入口已按用户确认移除。
+
 在 Paseo 中提供独立的 Zootree 看板，让用户用已安装的 Zootree 管理多仓任务，并在 Paseo 原生会话中继续工作。
 
 ## 待办清单
