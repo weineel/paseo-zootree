@@ -11,6 +11,36 @@ import { exec, OperationPending, Zootree, ZootreeError } from "../server/zootree
 
 const binary = process.env.ZOOTREE_TEST_BIN;
 
+test("Backlog creation times survive edits and service restarts", { skip: !binary }, async (t) => {
+  const root = await realpath(await mkdtemp("/tmp/zp-created-"));
+  const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, ZOOTREE_PASEO_BIN: process.env.ZOOTREE_PASEO_BIN };
+  process.env.HOME = root;
+  process.env.XDG_CONFIG_HOME = join(root, ".config");
+  process.env.ZOOTREE_PASEO_BIN = binary;
+  t.after(async () => {
+    await exec(binary!, ["daemon", "stop"]).catch(() => {});
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2030-01-01T00:00:00Z") });
+  const state = new State(join(root, "board.json")), paseo = {} as PluginHandlerContext["paseo"];
+  let board = new BoardService(undefined, state);
+  assert.equal((await board.act({ kind: "save-backlog", title: "First", description: "" }, paseo)).state, "ok");
+  const first = (await board.snapshot()).backlog.find((draft) => draft.title === "First")!;
+  assert.equal(first.created_at, "2030-01-01T00:00:00.000Z");
+  t.mock.timers.setTime(Date.parse("2030-01-02T00:00:00Z"));
+  assert.equal((await board.act({ kind: "save-backlog", title: "Second", description: "" }, paseo)).state, "ok");
+  board = new BoardService(undefined, new State(join(root, "board.json")));
+  t.mock.timers.setTime(Date.parse("2030-01-03T00:00:00Z"));
+  assert.equal((await board.act({ kind: "save-backlog", id: first.id, title: "First edited", description: "Changed" }, paseo)).state, "ok");
+  board = new BoardService(undefined, new State(join(root, "board.json")));
+  const drafts = (await board.snapshot()).backlog;
+  assert.equal(drafts.find((draft) => draft.id === first.id)?.created_at, "2030-01-01T00:00:00.000Z");
+  assert.equal(drafts.find((draft) => draft.title === "Second")?.created_at, "2030-01-02T00:00:00.000Z");
+});
+
 test("an unnamed creation resumes a known operation and never resends an uncertain request", async (t) => {
   const root = await mkdtemp("/tmp/zp-create-");
   t.after(() => rm(root, { recursive: true, force: true }));

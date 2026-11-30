@@ -48,7 +48,7 @@ export async function rpc(name: string, raw: unknown): Promise<unknown> {
     if (action.kind === "save-backlog" && !pending) {
       const old = board.backlog.find((item) => item.id === action.id);
       if (old) Object.assign(old, { title: action.title, description: action.description });
-      else board.backlog.push({ id: crypto.randomUUID(), title: action.title, description: action.description });
+      else board.backlog.push({ id: crypto.randomUUID(), title: action.title, description: action.description, created_at: new Date().toISOString() });
     }
     if (action.kind === "delete-backlog" && !pending) board.backlog = board.backlog.filter((item) => item.id !== action.id);
     board.operations.push(job);

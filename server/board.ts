@@ -203,7 +203,7 @@ export class BoardService {
     if (input.kind === "save-backlog") {
       const { id, title, description } = input;
       this.state.update((state) => {
-        if (!id) state.backlog.push({ id: randomUUID(), title, description });
+        if (!id) state.backlog.push({ id: randomUUID(), title, description, created_at: new Date().toISOString() });
         else {
           const item = state.backlog.find((item) => item.id === id);
           if (!item) throw new Error("此 Backlog 任务已移走或删除。");

@@ -10,7 +10,49 @@ test("five lanes keep previously reviewed tasks in progress", async ({ page }) =
   await expect(page.getByRole("button", { name: "标记评审", exact: true })).toHaveCount(0);
 });
 
-test("phone starts on in-progress and keeps the chosen lane after refresh", async ({ page }) => {
+test("each lane shows newest tasks first and editing preserves creation order", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const board = window.fixture.board;
+    board.workspaces = board.workspaces.flatMap((task) => [
+      { ...task, name: `${task.name}-older`, created_at: "2026-11-30T12:00:00+08:00" },
+      { ...task, name: `${task.name}-recent`, created_at: "2026-11-29T22:30:00-08:00" },
+      { ...task, name: `${task.name}-legacy`, created_at: "2026-11-30T05:30:00Z" },
+      { ...task, name: `${task.name}-tied`, created_at: "2026-11-30T06:30:00Z" },
+    ]);
+    board.backlog = [
+      { id: "00000000-0000-4000-8000-000000000001", title: "旧版无时间草稿", description: "" },
+      Object.assign({ id: "00000000-0000-4000-8000-000000000002", title: "较旧草稿", description: "" }, { created_at: "2026-11-30T04:00:00Z" }),
+      Object.assign({ id: "00000000-0000-4000-8000-000000000003", title: "最近草稿", description: "" }, { created_at: "2026-11-30T06:30:00Z" }),
+      Object.assign({ id: "00000000-0000-4000-8000-000000000004", title: "同时间草稿", description: "" }, { created_at: "2026-11-30T06:30:00Z" }),
+      Object.assign({ id: "00000000-0000-4000-8000-000000000005", title: "无效时间草稿", description: "" }, { created_at: "unknown" }),
+    ];
+    window.fixture.refresh();
+  });
+  for (const [lane, name] of [["pending", "swift-river"], ["in_progress", "calm-forest"], ["done", "clear-dawn"], ["canceled", "still-cove"]]) {
+    await expect.poll(() => page.getByTestId(`zootree-column-${lane}`).locator('[data-testid^="zootree-task-"]')
+      .evaluateAll((cards) => cards.map((card) => card.getAttribute("data-testid")))).toEqual(
+        [`zootree-task-${name}-recent`, `zootree-task-${name}-tied`, `zootree-task-${name}-legacy`, `zootree-task-${name}-older`]);
+  }
+  await expect.poll(() => page.getByTestId("zootree-column-backlog").locator('[data-testid^="zootree-backlog-"]')
+    .evaluateAll((cards) => cards.map((card) => card.getAttribute("aria-label")))).toEqual([
+    "查看 最近草稿 的详情", "查看 同时间草稿 的详情", "查看 较旧草稿 的详情", "查看 旧版无时间草稿 的详情", "查看 无效时间草稿 的详情",
+  ]);
+  const selected = page.getByTestId("zootree-task-swift-river-recent"); await selected.click();
+  await page.clock.setFixedTime(new Date("2030-01-01T00:00:00Z"));
+  await page.getByTestId("zootree-backlog-00000000-0000-4000-8000-000000000002").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "编辑", exact: true }).click();
+  await page.getByRole("textbox", { name: "标题", exact: true }).fill("较旧草稿已编辑");
+  await page.getByRole("button", { name: "保存 Backlog", exact: true }).click();
+  await expect.poll(() => page.getByTestId("zootree-column-backlog").locator('[data-testid^="zootree-backlog-"]')
+    .evaluateAll((cards) => cards.map((card) => card.getAttribute("aria-label")))).toEqual([
+      "查看 最近草稿 的详情", "查看 同时间草稿 的详情", "查看 较旧草稿已编辑 的详情", "查看 旧版无时间草稿 的详情", "查看 无效时间草稿 的详情",
+    ]);
+  await expect(selected).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("zootree-details")).toContainText("swift-river-recent");
+});
+
+test("phone keeps the chosen lane and newest-first order after refresh", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   const running = page.getByRole("tab", { name: "In Progress 1", exact: true });
@@ -26,6 +68,14 @@ test("phone starts on in-progress and keeps the chosen lane after refresh", asyn
   await page.evaluate(() => window.fixture.refresh());
   await expect(page.getByRole("tab", { name: "TODO 1", exact: true })).toHaveAttribute("aria-selected", "true");
   expect((await running.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.evaluate(() => {
+    const original = window.fixture.board.workspaces.find((task) => task.name === "swift-river")!;
+    window.fixture.board.workspaces.push({ ...original, name: "new-todo", created_at: "2030-01-01T00:00:00Z" });
+    window.fixture.refresh();
+  });
+  await expect(page.getByRole("tab", { name: "TODO 2", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.getByTestId("zootree-mobile-lane").locator('[data-testid^="zootree-task-"]')
+    .evaluateAll((cards) => cards.map((card) => card.getAttribute("data-testid")))).toEqual(["zootree-task-new-todo", "zootree-task-swift-river"]);
 });
 
 test("card selection previews details and keyboard opening remains a separate action", async ({ page }) => {

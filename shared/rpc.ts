@@ -11,7 +11,7 @@ export const workspace = z.object({
 });
 export const detail = workspace.extend({ description: z.string() });
 export const draft = z.object({ title: z.string().trim().min(1), description: z.string() });
-const backlogItem = draft.extend({ id: z.string().uuid() });
+export const backlogItem = draft.extend({ id: z.string().uuid(), created_at: z.string().optional() });
 export const branchSwitch = z.object({
   repo: name, current: z.string(), target: z.string(), workspace_branch: z.string(),
 });

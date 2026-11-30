@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { boardOperation, draft, name } from "../shared/rpc.ts";
+import { backlogItem, boardOperation, name } from "../shared/rpc.ts";
 
 const taskState = z.object({
   createdAt: z.string(),
@@ -29,7 +29,7 @@ const creation = z.discriminatedUnion("status", [
 ]);
 const boardState = z.object({
   version: z.literal(1),
-  backlog: z.array(draft.extend({ id: z.string().uuid() })),
+  backlog: z.array(backlogItem),
   tasks: z.record(z.string(), taskState),
   creations: z.record(z.string(), creation).default({}),
   operations: z.array(trackedOperation).default([]),

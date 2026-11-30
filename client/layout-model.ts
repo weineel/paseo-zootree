@@ -16,10 +16,18 @@ export type Lane = typeof lanes[number] & { cards: Card[] };
 export type DetailMode = "inline" | "floating" | "sheet";
 export type Confirmation = { request: Action; result: Extract<Outcome, { state: "switches" | "uncommitted" | "preview" }>; id: string };
 
+function newestFirst(a: { created_at?: string }, b: { created_at?: string }): number {
+  const time = (value?: string) => {
+    const parsed = Date.parse(value ?? "");
+    return Number.isFinite(parsed) ? parsed : -Infinity;
+  };
+  return time(b.created_at) - time(a.created_at) || 0;
+}
+
 export function boardLanes(board: Board): Lane[] {
   return lanes.map((lane) => ({ ...lane, cards: lane.id === "backlog"
-    ? board.backlog.map((draft) => ({ kind: "backlog" as const, key: `backlog:${draft.id}`, draft }))
-    : board.workspaces.filter((task) => task.status === lane.id)
+    ? [...board.backlog].sort(newestFirst).map((draft) => ({ kind: "backlog" as const, key: `backlog:${draft.id}`, draft }))
+    : board.workspaces.filter((task) => task.status === lane.id).sort(newestFirst)
       .map((task) => ({ kind: "task" as const, key: `${task.created_at}:${task.name}`, task })),
   }));
 }

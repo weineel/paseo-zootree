@@ -1,6 +1,6 @@
 # Zootree for Paseo
 
-在 Paseo 的 **Zootree** 入口管理多仓任务。桌面和平板显示 Backlog、TODO、In Progress、Done、Cancel 五列，手机显示可滑动的单泳道。为每个仓库选择目标分支后，Zootree 创建 worktree，Paseo 在多仓父目录打开工作区并启动所选 provider 的原生会话。
+在 Paseo 的 **Zootree** 入口管理多仓任务。桌面和平板显示 Backlog、TODO、In Progress、Done、Cancel 五列，手机显示可滑动的单泳道，各泳道按创建时间倒序排列。为每个仓库选择目标分支后，Zootree 创建 worktree，Paseo 在多仓父目录打开工作区并启动所选 provider 的原生会话。
 
 ## 安装
 
@@ -41,6 +41,8 @@ paseo plugin ls zootree-paseo
 6. 使用支持 `scoped_cancel_confirmation` 的 Zootree 构建时，可以逐仓确认并清理未提交改动。旧版本仍可取消干净的 worktree，也可以选择保留有改动的 worktree。
 
 ## 路径诊断和技能
+
+启动时报任务分支已存在时，先核对历史分支与 worktree，不要删除或强制复用旧分支。已确认的原因、安全恢复步骤及 Zootree 上游修复建议见 [分支重名修复说明](docs/zootree-branch-collision-fix.md)。
 
 在 **插件设置 → Zootree 连接** 查看可执行路径、版本和配置文件。插件从 daemon 的 `PATH` 查找 Zootree，也支持在启动 daemon 时用 `ZOOTREE_PASEO_BIN` 指定绝对路径。修改环境后重启 daemon。插件读取该用户现有的 `~/.config/zootree` 数据，并在需要时启动已安装的 Zootree daemon。Zootree 0.2.3 在重开保留的 worktree 时按路径文本比对 Git 记录。配置 `workspace_root` 时使用 `realpath` 得到的规范路径，例如 macOS 上使用 `/private/tmp/…`。
 
