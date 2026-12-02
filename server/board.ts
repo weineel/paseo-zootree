@@ -251,13 +251,17 @@ export class BoardService {
         if (task.status === "in_progress" && saved.followUp === "reopen") return this.open(task, paseo);
         if (archived(task)) return this.finish(task, paseo);
         throw new Error("当前没有可重试的 Paseo 步骤。");
-      case "done":
+      case "done": {
         if (task.status === "done") return this.finish(task, paseo);
         if (task.status !== "in_progress") throw new Error("只有进行中的任务可以完成。");
+        // Older saved operations omit repos and retain their original all-repo behavior.
+        const repos = input.repos ?? task.repos.map((repo) => repo.name);
         return this.complete(input, await this.zootree.mutate(`${operation}/done`, {
-          strategy: input.strategy, push: input.push, force: input.force, no_clean: !input.clean,
+          repos, no_merge: repos.length === 0,
+          strategy: input.strategy, push: repos.length > 0 && input.push, force: input.force, no_clean: !input.clean,
           confirmed_switches: input.switches ?? [],
         }, accepted), paseo);
+      }
       case "cancel":
         if (task.status === "canceled") return this.finish(task, paseo);
         if (archived(task)) throw new Error("任务已归档。");

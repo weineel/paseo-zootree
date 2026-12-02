@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { action } from "../shared/rpc.ts";
+import { BoardService } from "../server/board.ts";
+import { State } from "../server/state.ts";
+import { exec } from "../server/zootree.ts";
+
+const binary = process.env.ZOOTREE_TEST_BIN;
+
+test("real completion scopes merge and push while preserving whole-task cleanup and archive retry", { skip: !binary }, async (t) => {
+  const root = await realpath(await mkdtemp("/tmp/zp-done-repos-"));
+  const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, ZOOTREE_PASEO_BIN: process.env.ZOOTREE_PASEO_BIN };
+  process.env.HOME = root;
+  process.env.XDG_CONFIG_HOME = join(root, ".config");
+  process.env.ZOOTREE_PASEO_BIN = binary;
+  const zt = (...args: string[]) => exec(binary!, args);
+  const git = async (path: string, ...args: string[]) => (await exec("git", ["-C", path, ...args])).stdout.trim();
+  t.after(async () => {
+    await zt("daemon", "stop").catch(() => {});
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const repos = [join(root, "r-a"), join(root, "r-b")];
+  const remotes = repos.map((repo) => `${repo}.git`);
+  for (const [index, repo] of repos.entries()) {
+    await mkdir(repo);
+    await git(repo, "init", "-b", "main");
+    await git(repo, "config", "user.email", "fixture@example.invalid");
+    await git(repo, "config", "user.name", "Fixture");
+    await git(repo, "config", "commit.gpgsign", "false");
+    await git(repo, "commit", "--allow-empty", "-m", "Initial");
+    await git(repo, "branch", "target");
+    await exec("git", ["clone", "--bare", repo, remotes[index]]);
+    await git(repo, "remote", "add", "origin", remotes[index]);
+    await zt("repo", "add", repo, "--name", index ? "r-b" : "r-a", "--default-target-branch", "main");
+  }
+  const board = new BoardService(undefined, new State(join(root, "board.json")));
+  const cases = [
+    { name: "selected-clean", repos: ["r-a"], clean: true },
+    { name: "selected-keep", repos: ["r-a"], clean: false },
+    { name: "empty-clean", repos: [], clean: true },
+    { name: "empty-keep", repos: [], clean: false },
+    { name: "legacy-all", repos: undefined, clean: true },
+  ];
+  for (const entry of cases) await t.test(entry.name, async () => {
+    await git(repos[0], "switch", "main");
+    await zt("create", "--title", entry.name, "--description", "Completion fixture", "--name", entry.name,
+      "--branch", `test/${entry.name}`, "--repos", "r-a:target,r-b:main");
+    await zt("start", entry.name, "--no-multiplexer");
+    const task = await board.zootree.info(entry.name);
+    const target = { name: task.name, createdAt: task.created_at };
+    const worktrees = ["r-a", "r-b"].map((repo) => join(task.workspace_dir, repo));
+    const before = await Promise.all(repos.map((repo, index) => git(repo, "rev-parse", index ? "main" : "target")));
+    const remoteBefore = await Promise.all(remotes.map((repo, index) => git(repo, "rev-parse", index ? "main" : "target")));
+    for (const worktree of worktrees) {
+      await writeFile(join(worktree, `${entry.name}.txt`), entry.name);
+      await git(worktree, "add", ".");
+      await git(worktree, "commit", "-m", `Changes for ${entry.name}`);
+    }
+    let active = true, archiveFails = true, archiveCount = 0;
+    const ref = {
+      id: "paseo-completion-fixture",
+      current() { return { title: entry.name }; },
+      async refresh() { return active ? { workspaceDirectory: task.workspace_dir, archivingAt: null } : null; },
+      async archive() { archiveCount++; if (archiveFails) throw new Error("Archive unavailable"); active = false; return { error: null }; },
+    };
+    const paseo = { workspaces: { async open() { return ref; }, ref() { return ref; } } } as unknown as PluginHandlerContext["paseo"];
+    const done = action.parse({
+      kind: "done", ...target, strategy: "squash", clean: entry.clean, force: false, push: true,
+      ...(entry.repos === undefined ? {} : { repos: entry.repos }),
+    });
+    if (done.kind !== "done") throw new Error("Expected a completion action");
+    if (entry.name === "selected-clean") {
+      assert.equal((await board.act({ kind: "open", ...target }, paseo)).state, "ok");
+      // Cleanup must still protect dirty worktrees outside the selected merge scope.
+      const dirty = join(worktrees[1], "uncommitted.txt");
+      await writeFile(dirty, "keep until explicitly handled");
+      assert.equal((await board.act(done, paseo)).state, "error");
+      assert.equal(await git(repos[0], "rev-parse", "target"), before[0]);
+      assert.equal((await board.zootree.info(task.name)).status, "in_progress");
+      await rm(dirty);
+    }
+    let result = await board.act(done, paseo);
+    if (entry.repos === undefined || entry.repos.length) {
+      assert.equal(result.state, "switches");
+      if (result.state !== "switches") return;
+      assert.deepEqual(result.switches.map((item) => item.repo), ["r-a"]);
+      result = await board.act({ ...done, switches: result.switches }, paseo);
+    }
+    assert.equal(result.state, entry.name === "selected-clean" ? "error" : "ok");
+    assert.equal((await board.zootree.info(task.name)).status, "done");
+    for (const [index, repo] of repos.entries()) {
+      const selected = entry.repos === undefined || entry.repos.includes(index ? "r-b" : "r-a");
+      const branch = index ? "main" : "target";
+      const after = await git(repo, "rev-parse", branch);
+      const remoteAfter = await git(remotes[index], "rev-parse", branch);
+      if (selected) {
+        assert.notEqual(after, before[index]);
+        assert.equal(remoteAfter, after);
+        assert.equal(await git(repo, "show", `${branch}:${entry.name}.txt`), entry.name);
+      } else {
+        assert.equal(after, before[index]);
+        assert.equal(remoteAfter, remoteBefore[index]);
+      }
+      if (entry.clean) await assert.rejects(stat(worktrees[index]), { code: "ENOENT" });
+      else assert.ok((await stat(worktrees[index])).isDirectory());
+    }
+    if (entry.repos?.length === 0) assert.equal(await git(repos[0], "branch", "--show-current"), "main");
+    if (entry.name === "selected-clean") {
+      const merged = await git(repos[0], "rev-parse", "target");
+      archiveFails = false;
+      assert.equal((await board.act({ kind: "retry", ...target }, paseo)).state, "ok");
+      assert.equal(archiveCount, 2);
+      assert.equal(active, false);
+      assert.equal(await git(repos[0], "rev-parse", "target"), merged);
+    }
+  });
+});

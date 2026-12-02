@@ -123,7 +123,7 @@ test("completion menu preserves defaults and branch confirmation requires an exp
   await expect(confirm).toContainText("当前分支 main → 目标分支 develop");
   await page.getByTestId("zootree-form-backdrop").click({ position: { x: 2, y: 2 } });
   await expect(confirm).toBeVisible();
-  expect(await page.evaluate(() => window.fixture.actions)).toEqual([{ kind: "done", name: "calm-forest", createdAt: "2026-11-28T00:00:00Z", strategy: "squash", clean: true, push: false, force: false }]);
+  expect(await page.evaluate(() => window.fixture.actions)).toEqual([{ kind: "done", name: "calm-forest", createdAt: "2026-11-28T00:00:00Z", strategy: "squash", clean: true, push: false, force: false, repos: ["app", "api", "shared"] }]);
   await page.getByRole("button", { name: "退出操作", exact: true }).click();
   await expect(confirm).toHaveCount(0);
   expect(await page.evaluate(() => window.fixture.actions.length)).toBe(1);

@@ -198,14 +198,15 @@ export function Row({ children, style }: { children: ReactNode; style?: ViewStyl
   return <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, ...style }}>{children}</View>;
 }
 
-export function Toggle({ label, value, onChange, hint, elementRef }: {
-  label: string; value: boolean; onChange: (value: boolean) => void; hint?: string; elementRef?: RefObject<View | null>;
+export function Toggle({ label, value, onChange, hint, elementRef, disabled }: {
+  label: string; value: boolean; onChange: (value: boolean) => void; hint?: string; elementRef?: RefObject<View | null>; disabled?: boolean;
 }) {
   const c = useColors(), ui = useUi(), look = usePalette();
-  return <Pressable ref={elementRef} focusable accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked: value }}
-    aria-checked={value}
+  return <Pressable ref={elementRef} focusable={!disabled} disabled={disabled} accessibilityRole="checkbox" accessibilityLabel={label}
+    accessibilityState={{ checked: value, disabled: !!disabled }} aria-checked={value} aria-disabled={!!disabled}
     onPress={() => onChange(!value)} style={({ pressed }) => ({ flexDirection: "row", gap: 10, alignItems: "center",
-      minHeight: ui.touch ? 44 : 36, paddingVertical: 6, paddingHorizontal: 4, borderRadius: 6, backgroundColor: pressed ? look.press : "transparent" })}>
+      minHeight: ui.touch ? 44 : 36, paddingVertical: 6, paddingHorizontal: 4, borderRadius: 6,
+      opacity: disabled ? .5 : 1, backgroundColor: pressed ? look.press : "transparent" })}>
     <Glyph name={value ? "SquareCheck" : "Square"} color={value ? c.accent : c.foregroundMuted} size={20} />
     <View style={{ flex: 1, gap: 2 }}><Label>{label}</Label>{hint && <Label muted variant="small">{hint}</Label>}</View>
   </Pressable>;

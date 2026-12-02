@@ -46,7 +46,7 @@ export async function rpc(name: string, raw: unknown): Promise<unknown> {
     const action = input.action as Action;
     actions.push(action);
     let result: Outcome = { state: "ok" };
-    if (action.kind === "done" && !action.switches?.length) result = { state: "switches", switches: [{ repo: "app", current: "main", target: "develop", workspace_branch: "zootree/calm-forest" }] };
+    if (action.kind === "done" && (action.repos === undefined || action.repos.includes("app")) && !action.switches?.length) result = { state: "switches", switches: [{ repo: "app", current: "main", target: "develop", workspace_branch: "zootree/calm-forest" }] };
     if (action.kind === "open") result = { state: "ok", workspaceId: `workspace-${action.name}` };
     if (action.kind === "start") result = { state: "ok", workspaceId: `workspace-${action.name}`, agentId: `agent-${action.name}` };
     const job: BoardOperation = { id: input.id as string, input: action, ...(pending ? { operationId: "fixture-operation" } : { result }) };

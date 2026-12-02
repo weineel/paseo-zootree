@@ -2,6 +2,20 @@
 
 实现规范见 [设计系统](design-system.md)，决策记录见 [对齐记录](ui-ux-alignment.md)。以下接缝沿公开入口观察行为，不检查组件内部状态。
 
+## 2026-12-02：完成任务选择合并仓库
+
+按 [Q1–Q4 已确认决策](task-completion-repos.md)实现：合并策略下方展示当前任务的仓库与目标分支，默认全选；空选可“仅完成任务”，禁用策略和推送。清理仍作用于整个任务的全部 worktree，界面明确提示。
+
+| 接缝 / 环境 | 本次结果 |
+| --- | --- |
+| 类型与格式 | `npm run typecheck`、`git diff --check` 通过 |
+| BoardService/RPC + 真实 Zootree/Git | Zootree 0.2.4，`npm test` **13 passed、0 skipped**；临时双仓与本地 bare remote 验证部分选择/空选、实际推送范围、全部清理/保留、未选仓库的未提交保护、Paseo 归档重试及旧请求全仓兼容 |
+| 真实组件 + SDK/RPC 替身 | 完整 Playwright **29 passed（32.3s）**；新增 4 项仓库选择用例，更新默认请求用例。覆盖退出保护、尺寸变化、分支确认保留范围、1440/390 宽空选与重新勾选恢复选项、单仓及空目标分支文案 |
+| 独立浏览器走查 | `agent-browser` 独立会话、本地 fixture；默认全选，空选后策略/推送禁用并保留跨尺寸选择。390×844 下底部提交按钮在视口内且高 44px，仓库点击区域高 50px；空选提交 `repos: []`、`push: false`，没有页面错误 |
+| 真实 Paseo 宿主 / 原生端 | 本轮未重新验收真实 Paseo Desktop/Web，也未执行 iOS/Android 设备验收；浏览器 fixture 不替代这些验收 |
+
+底层空 `repos` 本来表示全部合并；服务端已对显式空选发送 `no_merge: true`，避免意外合并。旧操作没有 `repos` 时保持原全仓行为，分支确认与归档重试沿用现有连续流程。测试只操作临时隔离仓库，不完成或清理用户日常任务。UI 输出见 `/tmp/zootree-done-repos-ui-targeted` 和 `/tmp/zootree-done-repos-ui-full`。
+
 ## 2026-12-02：操作记录收纳
 
 用户两轮接受 [Q1–Q4](operation-records-ui.md) 后实现。顶部常驻列表改为工具栏入口：桌面为入口浮层，手机使用宿主 sheet；进行中计数、待确认与新失败提示保留可发现性，列表展示全部已保留记录。

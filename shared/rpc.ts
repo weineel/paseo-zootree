@@ -39,7 +39,7 @@ export const action = z.discriminatedUnion("kind", [
   workspaceAction.extend({ kind: z.literal("retry") }),
   workspaceAction.extend({
     kind: z.literal("done"), strategy: z.enum(["squash", "rebase", "merge"]), clean: z.boolean(),
-    push: z.boolean(), force: z.boolean(), switches: z.array(branchSwitch).optional(),
+    push: z.boolean(), force: z.boolean(), repos: z.array(name).optional(), switches: z.array(branchSwitch).optional(),
   }),
   workspaceAction.extend({
     kind: z.literal("cancel"), clean: z.boolean(), changes: z.array(cancelChange).optional(),

@@ -122,16 +122,26 @@ export function DoneForm({ task, busy, submit, onDirtyChange }: FormProps & { ta
   const [clean, setClean] = useState(true);
   const [push, setPush] = useState(false);
   const [force, setForce] = useState(false);
-  useDirty(strategy !== "squash" || !clean || push || force, onDirtyChange);
-  return <FormFrame footer={<Button label="合并并完成" icon="GitMerge" primary disabled={busy} onPress={() => submit({
-    kind: "done", ...workspaceTarget(task), strategy, clean, push, force,
+  const [repos, setRepos] = useState(() => task.repos.map((repo) => repo.name));
+  const merging = repos.length > 0;
+  useDirty(strategy !== "squash" || !clean || push || force || repos.length !== task.repos.length, onDirtyChange);
+  return <FormFrame footer={<Button label={merging ? "合并并完成" : "仅完成任务"} icon={merging ? "GitMerge" : "Check"}
+    primary disabled={busy} onPress={() => submit({
+    kind: "done", ...workspaceTarget(task), strategy, clean, push: merging && push, force, repos,
   })} />}>
-    <Label>将各仓库的任务分支合并到所选目标分支。</Label>
+    <Label>将勾选仓库的任务分支合并到对应目标分支。全部不选时，仅完成任务。</Label>
     <Label bold>合并策略</Label>
     <Row>{(["squash", "rebase", "merge"] as const).map((choice) => <Button key={choice} elementRef={choice === "squash" ? first : undefined} label={choice}
-      selected={choice === strategy} onPress={() => setStrategy(choice)} />)}</Row>
-    <Toggle label="清理 worktree 并归档 Paseo 工作区" value={clean} onChange={setClean} />
-    <Toggle label="推送目标分支" value={push} onChange={setPush} />
+      selected={choice === strategy} disabled={!merging} onPress={() => setStrategy(choice)} />)}</Row>
+    <View style={{ gap: 4 }}>
+      <Label bold>要合并的仓库（{repos.length}/{task.repos.length}）</Label>
+      {task.repos.map((repo) => <Toggle key={repo.name} label={repo.name} value={repos.includes(repo.name)}
+        hint={`目标分支：${repo.target_branch ?? "使用源仓库当前分支"}`}
+        onChange={(checked) => setRepos((previous) => checked ? [...previous, repo.name] : previous.filter((name) => name !== repo.name))} />)}
+    </View>
+    <Toggle label="清理 worktree 并归档 Paseo 工作区" value={clean} onChange={setClean}
+      hint="清理范围包含全部仓库的 worktree，包括未勾选的仓库。" />
+    <Toggle label="推送目标分支" value={merging && push} disabled={!merging} onChange={setPush} />
     <Toggle label="强制继续（按 Zootree 的规则处理失败）" value={force} onChange={setForce} />
   </FormFrame>;
 }

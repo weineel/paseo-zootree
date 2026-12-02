@@ -212,7 +212,8 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
   board = new BoardService(undefined, state);
   assert.equal((await act(create)).state, "ok");
   const snapshot = await board.snapshot();
-  assert.equal(snapshot.diagnostics.version, "0.2.3");
+  assert.equal(snapshot.diagnostics.error, null);
+  assert.match(snapshot.diagnostics.version!, /^0\.2\.\d+$/);
   assert.equal(snapshot.backlog.length, 0);
   assert.equal(snapshot.workspaces.length, 1);
   const [task] = snapshot.workspaces;
