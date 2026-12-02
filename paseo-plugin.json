@@ -1,7 +1,17 @@
 {
   "id": "paseo-zootree",
   "name": "Zootree",
-  "description": "在 Paseo 中管理 Zootree 多仓任务并启动原生会话",
+  "description": "Manage multi-repository Zootree tasks and launch native agent sessions in Paseo.",
   "icon": "assets/brand/paseo-zootree-512.png",
+  "media": [
+    "assets/screenshots/board-desktop.png",
+    "assets/screenshots/board-phone.png"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "Zootree",
+      "description": "在 Paseo 中管理 Zootree 多仓任务并启动原生会话"
+    }
+  },
   "requirements": { "paseo": ">=0.17.5" }
 }

@@ -1,5 +1,10 @@
 {
   "name": "paseo-zootree",
+  "description": "Manage multi-repository Zootree tasks and launch native agent sessions in Paseo.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/weineel/paseo-zootree.git"
+  },
   "private": true,
   "version": "0.1.0",
   "files": [
@@ -10,7 +15,7 @@
     "index.client.tsx",
     "index.server.ts",
     "index.server.tsx",
-    "assets/brand/",
+    "assets/",
     "client/",
     "server/",
     "shared/"

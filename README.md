@@ -4,6 +4,8 @@
 
 在 Paseo 的 **Zootree** 入口管理多仓任务。桌面和平板显示 Backlog、TODO、In Progress、Done、Cancel 五列，手机显示可滑动的单泳道，各泳道按创建时间倒序排列。为每个仓库选择目标分支后，Zootree 创建 worktree，Paseo 在多仓父目录打开工作区并启动所选 provider 的原生会话。
 
+插件库介绍：[English](OVERVIEW.md) · [简体中文](OVERVIEW.zh-CN.md)。
+
 ## 安装
 
 首版验收基线为 Paseo Desktop 和 daemon **0.17.5**、Zootree **0.2.3** 与 Git。插件运行在 Paseo daemon 主机，Zootree 和 Git 需要能在该主机执行。安装源由 daemon 读取，所以使用远程 daemon 时，目录和 Git 地址也按远端环境解析。
