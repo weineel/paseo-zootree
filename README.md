@@ -38,6 +38,8 @@ paseo plugin ls zootree-paseo
 3. 完成支持 Zootree 的 squash、rebase、merge，以及推送、清理和强制选项。Zootree 要求切换注册仓库的分支时，界面列出各仓库、当前分支、目标分支和待合入的任务分支。取消时如需丢弃未提交改动，界面再次确认。
 4. 保留 worktree 时保留 Paseo 工作区。清理后，Paseo 归档工作区及其会话历史。重开会先经 Zootree 恢复目录，然后打开或复用工作区，用户可自行开始新会话。遇到无法恢复的任务分支或占用路径时，重开表单提供 Zootree 的来源和覆盖选项。
 5. 看板同步 CLI 任务变化，也可手动刷新。遇到同一任务正在运行的 Zootree Operation，看板会跟踪已有操作，允许先返回看板、查看最终结果或请求停止。任务和关联保存在 Paseo daemon profile 的 `zootree-paseo/board.json`。Zootree 已完成而 Paseo 后续步骤失败时，使用卡片上的专用重试按钮。CLI 清理关联工作区后，插件会在下次读取看板时同步归档。
+
+工具栏的“操作记录”历史图标用于回看进度、结果和待确认操作，默认收起以保留任务浏览空间。入口显示进行中数量及待确认/新失败提示；打开后优先展示处理中和待确认记录。
 6. 使用支持 `scoped_cancel_confirmation` 的 Zootree 构建时，可以逐仓确认并清理未提交改动。旧版本仍可取消干净的 worktree，也可以选择保留有改动的 worktree。
 
 ## 路径诊断和技能

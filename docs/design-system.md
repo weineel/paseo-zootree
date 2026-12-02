@@ -1,6 +1,6 @@
 # Zootree 设计系统
 
-状态：已实现，平台验证见 [验收记录](ui-ux-acceptance.md)。更新日期：2026-11-30。Q1–Q15 已接受，第三轮明确移除评审列，最终为五泳道；后续追加创建时间倒序。决策过程见 [UI/UX 对齐记录](ui-ux-alignment.md)。
+状态：已实现，平台验证见 [验收记录](ui-ux-acceptance.md)。更新日期：2026-12-02。Q1–Q15 已接受，第三轮明确移除评审列，最终为五泳道；后续追加创建时间倒序和操作记录收纳。决策过程见 [UI/UX 对齐记录](ui-ux-alignment.md)。
 
 ## 目标与适用范围
 
@@ -79,6 +79,7 @@
 | `sheet.detent / sheet.grabber` | 非 compact 窄窗自有 BoardSheet 半高 0.58、全高保留顶部 8；外框圆角 0、手柄 32×3/圆角 1.5。手机详情使用宿主 Modal，不把自有 BoardSheet 外壳值强加给宿主 |
 | `action.visibleHeight / action.radius` | 参考卡片操作 Web 26、原生平板 28、compact 至少 32；参考圆角 6/compact 7，图文距 4，边线 0.5；Q14 已确定本项目触屏实际命中区至少 44，不能仅把小按钮 hitSlop 扩大到相互重叠 |
 | `form.field / form.submit` | 借鉴参考重命名/问答表单：输入圆角 8、左右内边距 12、最小高 44；主提交 solid accent、禁用透明度 0.5。表单字段与业务默认值继续使用本项目现有合同 |
+| `operations.width / maxHeight / inset` | 本项目操作记录桌面浮层宽度最多 440、高度最多 480、距入口和边界至少 8；按可用空间收缩。手机使用宿主 sheet |
 | `surface.page / surface.lane / surface.card` | 页面 `surface0`；浅色泳道 `mix(surface1,surface2,.5)`、深色 `surface1`；卡片浅色 `surface0`、深色 `surface2` |
 | `card.current / card.highlight / card.failed` | current 混 accent 7%浅/10%深、边框混 accent45%；highlight 8%/12%；failed 混 danger5%/8%、边框35%/40%；优先 highlight > current > failed > rest |
 | `control.hover / control.press` | 实际底色混 foreground 5%/8%；禁用不响应。卡片桌面悬停主要加强阴影，保留选中/失败状态底色；compact 按住/菜单打开的填色独立表达 |
@@ -121,6 +122,7 @@ Q9 已确认先采用 Tasks 默认字阶，Web 基准 14、原生基准 15；使
 | 信息裁剪（Q11） | 标题最多两行、仓库最多两项加其余数量、Backlog 描述最多两行；完整信息进详情，异常及处理中提示不隐藏 |
 | 表单退出（Q12） | 各种关闭入口统一检查是否修改；有修改则继续编辑/放弃修改，尺寸变化保留输入；返回后恢复焦点 |
 | 长耗时与确认（Q13） | 离开不停止，进度/结果可回看；保留既有分阶段业务确认，避免遮罩/下拉误关；显式退出不继续执行 |
+| 操作记录收纳（2026-12-02） | 入口位于右上角工具栏，列表默认收起；桌面为入口浮层、手机为宿主底部 sheet。进行中计数，待确认/本次新失败提示；查看列表清除新失败提醒，待确认持续到处理。全部已保留记录分为处理中/待确认优先组及其他组，各组最近提交在前。结果手动关闭回列表并恢复滚动，关闭列表焦点回入口；后台完成不重开界面或抢导航。详见[增量决策](operation-records-ui.md) |
 | 触屏与动效（Q14） | 触屏实际命中区至少 44，适应大字；卡片不缩放，减少动态效果时无位移/缩放 |
 
 ## 响应式与交互验收场景

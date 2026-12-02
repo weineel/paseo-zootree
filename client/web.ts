@@ -31,6 +31,28 @@ export function focusView(view: View | null | undefined, scroll = false) {
   if (scroll) node?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
 
+/** Keep Tab inside a floating dialog; native sheets manage their own focus. */
+export function useDialogFocus(root: RefObject<View | null>, active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const document = webDocument();
+    const key = (event: KeyInput) => {
+      if (event.key !== "Tab" || event.defaultPrevented) return;
+      const node = root.current as unknown as { querySelectorAll?: (selector: string) => ArrayLike<{ focus(): void; getClientRects(): ArrayLike<unknown> }> } | null;
+      const controls = Array.from(node?.querySelectorAll?.('button:not(:disabled),[role="button"]:not([aria-disabled="true"]),[tabindex="0"]') ?? [])
+        .filter((control) => control.getClientRects().length > 0);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (!first) return;
+      const index = controls.findIndex((control) => control === document?.activeElement);
+      if (index < 0 || event.shiftKey && index === 0 || !event.shiftKey && index === controls.length - 1) {
+        event.preventDefault(); (event.shiftKey ? last : first).focus();
+      }
+    };
+    document?.addEventListener("keydown", key, true);
+    return () => document?.removeEventListener("keydown", key, true);
+  }, [root, active]);
+}
+
 type Rect = { left: number; top: number };
 type MotionNode = { getBoundingClientRect?: () => Rect;
   animate?: (frames: { transform?: string; opacity?: number }[], options: { duration: number; easing: string }) => { cancel(): void } };

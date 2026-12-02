@@ -4,11 +4,12 @@ import { useState } from "react";
 import { useWindowDimensions } from "react-native";
 import { BoardScreen } from "../../client/board.tsx";
 import { SettingsScreen } from "../../client/settings.tsx";
-import { actions, board, finishOperation, navigations, onRefresh, setPending, setRequestDelay } from "./store.ts";
+import { actions, board, finishOperation, navigations, onRefresh, setDraftDelay, setPending, setRequestDelay } from "./store.ts";
 
 const light = { surface0: "#ffffff", surface1: "#f5f5f4", surface2: "#eeeeed", border: "#dededb", foreground: "#242522", foregroundMuted: "#777973", accent: "#5b68c9", accentForeground: "#ffffff", statusSuccess: "#2c8a66", statusWarning: "#a87320", statusDanger: "#cb4545" };
 const dark = { surface0: "#151815", surface1: "#1b1e1b", surface2: "#242824", border: "#343a34", foreground: "#e7ebe5", foregroundMuted: "#9ca39b", accent: "#969fe6", accentForeground: "#171a24", statusSuccess: "#71c59f", statusWarning: "#dfb566", statusDanger: "#ee9290" };
 const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+if (window.fixtureInitialOperations) board.operations = window.fixtureInitialOperations;
 onRefresh(() => { void client.invalidateQueries(); });
 function Fixture() {
   const { width } = useWindowDimensions();
@@ -17,7 +18,7 @@ function Fixture() {
   document.documentElement.style.setProperty("--fixture-surface", colors.surface0);
   document.documentElement.style.setProperty("--fixture-text", colors.foreground);
   const props = { theme: { colors }, host: { id: "fixture-host", label: "测试主机" }, layout: { compact: width < 600, platform: "web" as const } };
-  Object.assign(window, { fixture: { board, actions, navigations, setPending, setRequestDelay, finishOperation, setTheme, setScreen, refresh: () => client.invalidateQueries() } });
+  Object.assign(window, { fixture: { board, actions, navigations, setPending, setRequestDelay, setDraftDelay, finishOperation, setTheme, setScreen, refresh: () => client.invalidateQueries() } });
   return <QueryClientProvider client={client}>
     {screen === "board" ? <BoardScreen {...props} params={{}} openSettings={() => setScreen("settings")}
       navigation={{ openAgent: ({ agentId }) => { navigations.push(agentId); }, openWorkspace: ({ workspaceId }) => { navigations.push(workspaceId); } }} />

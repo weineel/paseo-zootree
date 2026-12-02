@@ -28,6 +28,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     refetchInterval: (current) => current.state.data?.operations.some((entry) => !entry.result) ? 700 : 3000 });
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [operationView, setOperationView] = useState<string | null>(null);
+  const [recordsOpen, setRecordsOpen] = useState(false);
   const [busy, setBusy] = useState(false), [dirty, setDirty] = useState(false), [discard, setDiscard] = useState(false);
   const [submitted, setSubmitted] = useState(false), [restore, setRestore] = useState(0);
   const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
@@ -74,11 +75,13 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   }, [dialog, operationView, discard, dirty, submitted, confirmation?.id]);
   const openDialog = (next: Dialog) => {
     viewEpoch.current++;
+    setRecordsOpen(false);
     setError(null); setNotice(null); setDirty(false); setSubmitted(false); setOperationView(null); setDialog(next);
   };
   const createDraft = (item?: Backlog) => void operate(async () => {
+    const epoch = viewEpoch.current;
     const id = item?.id ?? (await newDraft({})).id;
-    openDialog({ type: "create", item, id });
+    if (viewEpoch.current === epoch) openDialog({ type: "create", item, id });
   });
   const submit = (request: Action, dismissId?: string) => void operate(async () => {
     const epoch = viewEpoch.current, foreground = !!dialog || !!operationView;
@@ -105,6 +108,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
       intent.handled = true;
       if (result.state === "ok") {
         const shouldNavigate = intent.navigate && intent.epoch === viewEpoch.current;
+        if (shouldNavigate) setRecordsOpen(false);
         if (currentView.current === entry.id) close();
         setNotice(result.warnings?.join("\n") || "操作已完成。");
         if (shouldNavigate && navigation) {
@@ -129,12 +133,14 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     await stop({ id }); setNotice("已请求停止，正在等待 Zootree 的最终结果。"); await query.refetch();
   });
   const showResult = (entry: BoardOperation) => { viewEpoch.current++; setError(null); setSubmitted(true); setOperationView(entry.id); setDialog(null); };
+  const changeRecords = (open: boolean) => { viewEpoch.current++; setRecordsOpen(open); };
   const formTitle = dialog?.type === "create" ? "创建 TODO" : dialog?.type === "backlog" ? dialog.item ? "编辑 Backlog" : "新建 Backlog"
     : dialog?.type === "start" ? "启动任务" : dialog?.type === "done" ? "完成任务" : dialog?.type === "cancel" ? "取消任务" : "重开任务";
   const formProps = { busy, submit: (request: Action) => submit(request), onDirtyChange: setFormDirty };
   return <>
     <BoardView host={host} board={board} loading={query.isPending} refreshing={query.isFetching} busy={busy} blocked={!!dialog || !!operationView || discard}
       error={error ?? query.error?.message ?? null} notice={notice} restoreFocus={restore}
+      recordsOpen={recordsOpen} onRecordsOpenChange={changeRecords}
       onRefresh={() => void query.refetch()} onSettings={openSettings} onNewBacklog={() => openDialog({ type: "backlog" })}
       onNewTask={() => createDraft()} onAction={action} onResult={showResult} onStop={requestStop} />
     <FormModal title={discard ? "放弃未保存的修改？" : operationView ? confirmation ? "确认操作" : "操作进度与结果" : formTitle} open={!!dialog || !!operationView}
@@ -154,20 +160,20 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
         </View>}
         {operationView && (confirmation ? <ConfirmationView value={confirmation} busy={busy}
           onExit={requestClose} onConfirm={() => { const next = confirmedRequest(confirmation); if (next) submit(next, confirmation.id); }} />
-          : <OperationView job={job} busy={busy} onClose={close} onStop={() => requestStop(operationView)}
+          : <OperationView job={job} busy={busy} returnToRecords={recordsOpen} onClose={close} onStop={() => requestStop(operationView)}
             onBack={dialog && job?.result?.state === "error" ? () => { setOperationView(null); setSubmitted(false); } : undefined} />)}
     </FormModal>
   </>;
 }
 
-function OperationView({ job, busy, onClose, onStop, onBack }: {
-  job?: BoardOperation; busy: boolean; onClose: () => void; onStop: () => void; onBack?: () => void;
+function OperationView({ job, busy, returnToRecords, onClose, onStop, onBack }: {
+  job?: BoardOperation; busy: boolean; returnToRecords: boolean; onClose: () => void; onStop: () => void; onBack?: () => void;
 }) {
   const result = job?.result;
   return <FormFrame footer={<>
     {onBack && <Button label="返回表单" onPress={onBack} />}
     {!result && job?.operationId && <Button label="请求停止" icon="Square" danger disabled={busy} onPress={onStop} />}
-    <Button label={result ? "返回任务列表" : "先返回任务列表"} primary onPress={onClose} />
+    <Button label={returnToRecords ? "返回操作记录" : result ? "返回任务列表" : "先返回任务列表"} primary onPress={onClose} />
   </>}>
     <Label bold variant="lg">{!result ? "操作进行中" : result.state === "error" ? "操作未完成" : "操作结果"}</Label>
     {job && "name" in job.input && <Label mono muted>{job.input.name}</Label>}

@@ -19,8 +19,10 @@ export let refresh = () => {};
 export function onRefresh(fn: () => void) { refresh = fn; }
 let pending = false;
 let requestDelay = 0;
+let draftDelay = 0;
 export function setPending(value: boolean) { pending = value; }
 export function setRequestDelay(value: number) { requestDelay = value; }
+export function setDraftDelay(value: number) { draftDelay = value; }
 export function finishOperation(result: Outcome) {
   const entry = board.operations.findLast((job) => !job.result);
   if (entry) entry.result = result;
@@ -30,7 +32,10 @@ export function finishOperation(result: Outcome) {
 export async function rpc(name: string, raw: unknown): Promise<unknown> {
   const input = raw as Record<string, unknown>;
   if (name === "board.read") return structuredClone(board);
-  if (name === "board.draft-id") return { id: crypto.randomUUID() };
+  if (name === "board.draft-id") {
+    if (draftDelay) await new Promise((resolve) => setTimeout(resolve, draftDelay));
+    return { id: crypto.randomUUID() };
+  }
   if (name === "board.branches") return { branches: ["main", "develop", "feature/mobile"], error: null };
   if (name === "board.detail") {
     const entry = board.workspaces.find((item) => item.name === input.name);

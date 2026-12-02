@@ -8,6 +8,7 @@ import { Button, Glyph, Label, Note, Row, usePalette, useUi } from "./ui.tsx";
 import { TaskCard } from "./task-card.tsx";
 import { DetailPanel } from "./detail-panel.tsx";
 import { TaskMenu } from "./task-menu.tsx";
+import { OperationRecords, OperationRecordsButton, useOperationAlerts } from "./operation-records.tsx";
 import { focusView, useBoardKeys, useLayoutMotion } from "./web.ts";
 import type { ReactNode } from "react";
 
@@ -15,11 +16,12 @@ export type CardAction = "create" | "edit" | "start" | "open" | "done" | "cancel
 export type BoardViewProps = {
   host: { id: string; label: string }; board?: Board; loading: boolean; refreshing: boolean; busy: boolean; blocked: boolean;
   error: string | null; notice: string | null; restoreFocus: number;
+  recordsOpen: boolean; onRecordsOpenChange: (open: boolean) => void;
   onRefresh: () => void; onSettings: () => void; onNewBacklog: () => void; onNewTask: () => void;
   onAction: (card: Card, action: CardAction) => void; onResult: (job: BoardOperation) => void; onStop: (id: string) => void;
 };
 
-export function BoardView({ board, host, busy, blocked, restoreFocus, onAction, onNewBacklog, onNewTask, onSettings, onRefresh, onResult, onStop, loading, refreshing, error, notice }: BoardViewProps) {
+export function BoardView({ board, host, busy, blocked, restoreFocus, recordsOpen, onRecordsOpenChange, onAction, onNewBacklog, onNewTask, onSettings, onRefresh, onResult, onStop, loading, refreshing, error, notice }: BoardViewProps) {
   const look = usePalette(), ui = useUi();
   const session = useMemo(() => boardSession(host.id), [host.id]);
   const columns = useMemo(() => board ? boardLanes(board) : [], [board]);
@@ -30,9 +32,11 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, onAction, 
   const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const root = useRef<View>(null), cards = useRef(new Map<string, View>()), previousMode = useRef<DetailMode | null>(null);
   const newBacklog = useRef<View>(null), newTask = useRef<View>(null), returnTo = useRef<View | null>(null);
+  const recordsButton = useRef<View>(null), recordsScroll = useRef(0);
+  const alerts = useOperationAlerts(board?.operations, recordsOpen && !blocked);
   const tabs = useRef<NativeScrollView>(null), horizontal = useRef<NativeScrollView>(null), pager = useRef<NativeScrollView>(null);
   const tabPositions = useRef(new Map<LaneId, number>()), laneAnimation = useRef(new Animated.Value(1)).current;
-  const latest = useRef({ columns, active, locked: blocked || !!menu }); latest.current = { columns, active, locked: blocked || !!menu };
+  const latest = useRef({ columns, active, locked: blocked || !!menu || recordsOpen }); latest.current = { columns, active, locked: blocked || !!menu || recordsOpen };
   const allCards = columns.flatMap((lane) => lane.cards), selectedCard = allCards.find((card) => card.key === selected);
   const mode = detailMode(width, previousMode.current); previousMode.current = mode;
   const tabletFloat = ui.platform !== "web" && !ui.compact && mode === "floating";
@@ -61,8 +65,12 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, onAction, 
     if (ui.compact) { session.detailsOpen = false; setOpen(false); }
     onAction(card, kind);
   };
+  const closeRecords = () => {
+    onRecordsOpenChange(false);
+    setTimeout(() => focusView(recordsButton.current), 0);
+  };
   useBoardKeys(root, (event) => {
-    if (blocked) return false;
+    if (blocked || recordsOpen) return false;
     if (menu) { if (event.key === "Escape") { setMenu(null); focusView(cards.current.get(menu.key)); return true; } return false; }
     const card = allCards.find((entry) => entry.key === (focus ?? selected));
     if (event.key === "Escape") {
@@ -89,13 +97,16 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, onAction, 
     }
     return false;
   });
-  useEffect(() => { if (restoreFocus) setTimeout(() => focusView(returnTo.current ?? cards.current.get(session.focus ?? "") ?? root.current), 0); }, [restoreFocus]);
+  useEffect(() => { if (restoreFocus && !recordsOpen) setTimeout(() => focusView(returnTo.current ?? cards.current.get(session.focus ?? "") ?? root.current), 0); }, [restoreFocus]);
   useEffect(() => {
     if (board && selected && !selectedCard) { session.selected = null; session.detailsOpen = false; setSelected(null); setOpen(false); }
   }, [board]);
   useEffect(() => {
     if (board && !session.lane) choose(initialLane(columns));
   }, [board]);
+  useEffect(() => {
+    if (ui.compact && recordsOpen) { session.detailsOpen = false; setOpen(false); }
+  }, [ui.compact, recordsOpen, session]);
   useEffect(() => { if (ui.compact && open && selectedLane) choose(selectedLane.id); }, [ui.compact]);
   useEffect(() => {
     tabs.current?.scrollTo({ x: Math.max(0, (tabPositions.current.get(active) ?? 0) - 8), animated: !ui.reducedMotion });
@@ -138,6 +149,10 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, onAction, 
       </View>
       <Row style={{ flexWrap: "nowrap", gap: 4 }}>
         <Button label="刷新" icon="RefreshCw" iconOnly kind="plain" disabled={refreshing} onPress={onRefresh} />
+        <OperationRecordsButton alerts={alerts} elementRef={recordsButton} onPress={() => {
+          setMenu(null); ui.hideHint();
+          onRecordsOpenChange(true);
+        }} />
         <Button label="插件设置" icon="Settings" iconOnly kind="plain" onPress={onSettings} />
         <Button elementRef={newBacklog} label="新建 Backlog" icon="Inbox" iconOnly={width < 800}
           onPress={() => { returnTo.current = newBacklog.current; onNewBacklog(); }} />
@@ -151,17 +166,6 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, onAction, 
       {board?.diagnostics.error && <Note danger>{board.diagnostics.error}{board.diagnostics.path ? `\n${board.diagnostics.path}` : ""}{board.diagnostics.config ? `\n${board.diagnostics.config}` : ""}</Note>}
     </View>}
     {loading && <View style={{ padding: 24 }}><Label muted>正在读取任务…</Label></View>}
-    {!!board?.operations.length && <ScrollView accessibilityLabel="最近操作" style={{ flexGrow: 0, maxHeight: ui.compact ? 120 : 144, marginBottom: 8 }}
-      contentContainerStyle={{ gap: 4, paddingHorizontal: ui.compact ? 12 : 0 }}>
-      {board.operations.slice(-6).reverse().map((job) => <Row key={job.id} style={{ flexWrap: "nowrap", paddingVertical: 2 }}>
-        <Glyph name={!job.result ? "Loader" : job.result.state === "error" ? "CircleAlert" : "CircleCheck"} muted size={14} />
-        <View style={{ flex: 1, minWidth: 0 }}><Label muted variant="small" lines={1}>{"name" in job.input ? job.input.name : "title" in job.input ? job.input.title : "Backlog"} · {
-          !job.result ? "处理中" : ["switches", "uncommitted", "preview"].includes(job.result.state) ? "需要确认" : job.result.state === "error" ? "未完成" : "已结束"
-        }</Label></View>
-        {!job.result && job.operationId && <Button label="请求停止" icon="Square" danger small disabled={busy} onPress={() => onStop(job.id)} />}
-        <Button label={!job.result ? "查看进度" : "查看结果"} small onPress={() => onResult(job)} />
-      </Row>)}
-    </ScrollView>}
     {ui.compact && <ScrollView ref={tabs} horizontal accessibilityRole="tablist" showsHorizontalScrollIndicator={false}
       style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 8, gap: 4 }}>
       {columns.map((lane) => <Pressable key={lane.id} accessibilityRole="tab" accessibilityLabel={`${lane.title} ${lane.cards.length}`}
@@ -178,7 +182,7 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, onAction, 
       opacity: laneAnimation, transform: ui.reducedMotion ? [] : [{ translateX: laneAnimation.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }] }}>
       {columns.filter((lane) => lane.id === active).map((lane) => <LaneColumn key={lane.id} lane={lane} session={session} renderCard={renderCard} onBlank={closeDetails} onScroll={capturePositions} />)}
     </Animated.View> : <ScrollView ref={pager} horizontal pagingEnabled directionalLockEnabled nestedScrollEnabled bounces={false}
-      scrollEnabled={!menu && !blocked} showsHorizontalScrollIndicator={false} style={{ flex: 1 }}
+      scrollEnabled={!menu && !blocked && !recordsOpen} showsHorizontalScrollIndicator={false} style={{ flex: 1 }}
       onContentSizeChange={() => pager.current?.scrollTo({ x: columns.findIndex((lane) => lane.id === active) * width, animated: false })}
       onMomentumScrollEnd={(event) => { const lane = columns[Math.round(event.nativeEvent.contentOffset.x / width)]; if (lane) choose(lane.id, false); }}>
       {columns.map((lane) => <View key={lane.id} style={{ width, height: "100%" }} accessibilityElementsHidden={lane.id !== active}
@@ -190,13 +194,15 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, onAction, 
       onScroll={(event) => { session.horizontal = event.nativeEvent.contentOffset.x; ui.hideHint(); capturePositions(); }} scrollEventThrottle={100}>
       {columns.map((lane) => <LaneColumn key={lane.id} lane={lane} width={columnWidth} session={session} renderCard={renderCard} onBlank={closeDetails} onScroll={capturePositions} />)}
     </ScrollView>}
-    {selectedCard && <DetailPanel card={selectedCard} open={open} mode={mode} width={panelWidth} area={area} session={session} busy={busy}
+    {selectedCard && <DetailPanel card={selectedCard} open={open && !(ui.compact && recordsOpen)} mode={mode} width={panelWidth} area={area} session={session} busy={busy}
       onClose={closeDetails} onResize={(value) => { session.detailWidth = value; setPreferredWidth(value); }} onAction={performAction}
       index={selectedIndex} count={selectedLane?.cards.length ?? 0} onStep={(direction) => { const next = selectedLane?.cards[selectedIndex + direction]; if (next) selectCard(next); }} />}
     </View>
     {menu && menuCard && <TaskMenu card={menuCard} point={menu} busy={busy || (menuCard.kind === "task" && !!board?.operations.some((job) => !job.result && "name" in job.input && job.input.name === menuCard.task.name))}
       onClose={() => { setMenu(null); setTimeout(() => focusView(cards.current.get(menu.key)), 0); }}
       onSelect={() => { setMenu(null); selectCard(menuCard); }} onAction={(kind) => performAction(menuCard, kind)} />}
+    {recordsOpen && !blocked && <OperationRecords operations={board?.operations ?? []} busy={busy} anchor={recordsButton} screen={root}
+      screenWidth={width} scroll={recordsScroll} onClose={closeRecords} onResult={onResult} onStop={onStop} />}
   </View>;
 }
 

@@ -143,6 +143,7 @@ test("background completion preserves another draft and remains available in ope
   await expect(page.getByRole("textbox", { name: "标题", exact: true })).toHaveValue("另一份未保存草稿");
   expect(await page.evaluate(() => window.fixture.navigations)).toEqual([]);
   await page.keyboard.press("Escape"); await page.getByRole("button", { name: "放弃修改", exact: true }).click();
+  await page.getByRole("button", { name: "操作记录", exact: true }).click();
   await expect(page.getByRole("button", { name: "查看结果", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "查看结果", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "操作进度与结果", exact: true })).toContainText("操作已完成。");
@@ -195,6 +196,7 @@ test("opening operation history cancels navigation from an earlier slow open", a
   const card = page.getByTestId("zootree-task-calm-forest"); await card.hover();
   await card.getByRole("button", { name: "打开工作区", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.fixture.actions.length)).toBe(1);
+  await page.getByRole("button", { name: "操作记录", exact: true }).click();
   await page.getByRole("button", { name: "查看结果", exact: true }).click();
   await page.evaluate(() => window.fixture.finishOperation({ state: "ok", workspaceId: "workspace-calm-forest" }));
   await expect(page.getByText("操作已完成。", { exact: true })).toBeVisible();

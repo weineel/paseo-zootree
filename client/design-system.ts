@@ -16,6 +16,7 @@ export const tokens = {
     tablet: { width: 340, min: 210, max: 480, inset: 48, typeScale: .9 } },
   sheet: { half: 0.58, fullGap: 8, handleWidth: 32, handleHeight: 3, dragDistance: 64, flick: 0.5 },
   control: { pointer: 28, small: 26, touch: 44, icon: 16, iconSmall: 13, iconTouch: 18, field: 44, maxFormWidth: 740 },
+  operations: { width: 440, maxHeight: 480, inset: 8 },
   motion: { enter: 200, leave: 120, sheet: 240, reorder: 240, crossLane: 300, hover: 120, longPress: 450, hint: 400, offset: 24 },
 } as const;
 
