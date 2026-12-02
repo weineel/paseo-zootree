@@ -2,7 +2,17 @@ import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ScrollView, TextInput } from "react-native";
+import type { SidebarRowProps } from "@getpaseo/plugin/client/ui";
 export { ScrollView, TextInput };
+
+export function SidebarRow({ label, icon, active, onPress }: SidebarRowProps) {
+  return <button type="button" onClick={onPress} aria-current={active ? "page" : undefined}
+    style={{ color: active ? "var(--fixture-accent)" : "var(--fixture-text)", display: "flex", alignItems: "center", gap: 8 }}>
+    {typeof icon === "object" && "svg" in icon && <span data-testid="sidebar-icon" aria-hidden="true"
+      style={{ display: "inline-flex", width: 20, height: 20 }} dangerouslySetInnerHTML={{ __html: icon.svg }} />}
+    {label}
+  </button>;
+}
 
 export function Icon({ name, size = 16, color = "currentColor" }: { name: string; size?: number; color?: string }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.5" aria-hidden="true">

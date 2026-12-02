@@ -1,10 +1,11 @@
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { BoardScreen } from "./client/board.tsx";
+import { zootreeIcon } from "./client/icon.ts";
 import { SettingsScreen } from "./client/settings.tsx";
 
 function BoardItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
-  return <SidebarRow label="Zootree" icon="LayoutGrid" active={currentScreen?.screenId === "board"}
+  return <SidebarRow label="Zootree" icon={zootreeIcon} active={currentScreen?.screenId === "board"}
     onPress={() => openScreen({ screenId: "board" })} />;
 }
 

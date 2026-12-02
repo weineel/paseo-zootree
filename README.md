@@ -1,5 +1,7 @@
 # paseo-zootree
 
+<img src="assets/brand/paseo-zootree.svg" alt="paseo-zootree 图标" width="96">
+
 在 Paseo 的 **Zootree** 入口管理多仓任务。桌面和平板显示 Backlog、TODO、In Progress、Done、Cancel 五列，手机显示可滑动的单泳道，各泳道按创建时间倒序排列。为每个仓库选择目标分支后，Zootree 创建 worktree，Paseo 在多仓父目录打开工作区并启动所选 provider 的原生会话。
 
 ## 安装

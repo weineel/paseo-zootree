@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useWindowDimensions } from "react-native";
 import { BoardScreen } from "../../client/board.tsx";
 import { SettingsScreen } from "../../client/settings.tsx";
+import { SidebarFixture } from "./sidebar-fixture.tsx";
 import { actions, board, finishOperation, navigations, onRefresh, setDraftDelay, setPending, setRequestDelay } from "./store.ts";
 
 const light = { surface0: "#ffffff", surface1: "#f5f5f4", surface2: "#eeeeed", border: "#dededb", foreground: "#242522", foregroundMuted: "#777973", accent: "#5b68c9", accentForeground: "#ffffff", statusSuccess: "#2c8a66", statusWarning: "#a87320", statusDanger: "#cb4545" };
@@ -25,4 +26,4 @@ function Fixture() {
       : <SettingsScreen {...props} />}
   </QueryClientProvider>;
 }
-createRoot(document.getElementById("root")!).render(<Fixture />);
+createRoot(document.getElementById("root")!).render(window.location.pathname === "/sidebar" ? <SidebarFixture /> : <Fixture />);

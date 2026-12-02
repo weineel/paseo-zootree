@@ -58,6 +58,8 @@
 | 动效 | `motion.duration.*`、`motion.easing`、`motion.reduced` | 参考短时减速，不弹跳；减少动态效果时去掉位移/缩放等运动，可保留短淡变 | 采用下方动效基线与减少动态效果规则 |
 | 层级 | `layer.*` | 看板、详情、菜单、操作确认需明确覆盖与事件边界 | 页面 < 详情 < 菜单 < 操作表单 < 退出/业务确认 |
 
+Paseo 侧栏使用任务卡片与树根结合的看板图标（`client/icon.ts`），以 `currentColor` 跟随宿主的主题和选中状态。设置、任务状态及其他操作继续使用语义化的通用图标。
+
 字阶与缩放来源：[type-ramp.ts](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/type-ramp.ts#L6-L16)、[typography.tsx](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/typography.tsx#L7-L68)。表面、尺寸和动效的参考描述见 [design.md 基础规范](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/docs/design.md#L49-L184)，看板断点见 [sidebar-model.ts](https://github.com/RoundRedDot/better-paseo/blob/cf97c28f093e7ebf860ab0655456e53abac60f74/client/tasks/board/sidebar-model.ts#L12-L70)。
 
 ### 可审阅的数值基线
