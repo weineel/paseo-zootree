@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -37,15 +37,87 @@ const boardState = z.object({
 export type TaskState = z.infer<typeof taskState>;
 type BoardState = z.infer<typeof boardState>;
 
+function syncDirectory(path: string): void {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export class State {
-  constructor(private readonly path = join(resolve(process.env.PASEO_HOME ?? join(homedir(), ".paseo")), "zootree-paseo", "board.json")) {}
+  private readonly path: string;
+  private readonly legacyPath?: string;
+  private warnedAboutConflict = false;
+
+  constructor(path?: string) {
+    const home = resolve(process.env.PASEO_HOME ?? join(homedir(), ".paseo"));
+    this.path = path ?? join(home, "paseo-zootree", "board.json");
+    this.legacyPath = path === undefined ? join(home, "zootree-paseo", "board.json") : undefined;
+  }
+
+  private warnAboutConflict(): void {
+    if (!this.warnedAboutConflict) {
+      console.warn(`新旧看板数据同时存在，使用 ${this.path}；旧文件 ${this.legacyPath} 已保留，请检查后手动处理。`);
+      this.warnedAboutConflict = true;
+    }
+  }
+
+  private migrateLegacy(): BoardState | undefined {
+    if (!this.legacyPath) return undefined;
+    let contents: string;
+    try {
+      contents = readFileSync(this.legacyPath, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    const state = boardState.parse(JSON.parse(contents));
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+    const temp = `${this.path}.${randomUUID()}.tmp`;
+    try {
+      const fd = openSync(temp, "wx", 0o600);
+      try {
+        writeFileSync(fd, contents);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      try {
+        // Atomically publish without replacing a new board created by another process.
+        linkSync(temp, this.path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        this.warnAboutConflict();
+        return boardState.parse(JSON.parse(readFileSync(this.path, "utf8")));
+      }
+      // Persist the file link and its containing directory before removing the source.
+      syncDirectory(dirname(this.path));
+      syncDirectory(dirname(dirname(this.path)));
+      unlinkSync(this.legacyPath);
+      return state;
+    } finally {
+      rmSync(temp, { force: true });
+    }
+  }
 
   read(): BoardState {
     try {
-      return boardState.parse(JSON.parse(readFileSync(this.path, "utf8")));
+      let contents: string;
+      try {
+        contents = readFileSync(this.path, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return this.migrateLegacy() ?? { version: 1, backlog: [], tasks: {}, creations: {}, operations: [] };
+        }
+        throw error;
+      }
+      const state = boardState.parse(JSON.parse(contents));
+      if (this.legacyPath && existsSync(this.legacyPath)) this.warnAboutConflict();
+      return state;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, backlog: [], tasks: {}, creations: {}, operations: [] };
-      throw new Error(`无法读取看板数据 ${this.path}（${error instanceof Error ? error.message : String(error)}）`);
+      throw new Error(`无法读取或迁移看板数据 ${this.path}（${error instanceof Error ? error.message : String(error)}）`);
     }
   }
 

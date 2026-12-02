@@ -13,10 +13,10 @@ const binary = process.env.ZOOTREE_TEST_BIN;
 
 test("Backlog creation times survive edits and service restarts", { skip: !binary }, async (t) => {
   const root = await realpath(await mkdtemp("/tmp/zp-created-"));
-  const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, ZOOTREE_PASEO_BIN: process.env.ZOOTREE_PASEO_BIN };
+  const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, PASEO_ZOOTREE_BIN: process.env.PASEO_ZOOTREE_BIN };
   process.env.HOME = root;
   process.env.XDG_CONFIG_HOME = join(root, ".config");
-  process.env.ZOOTREE_PASEO_BIN = binary;
+  process.env.PASEO_ZOOTREE_BIN = binary;
   t.after(async () => {
     await exec(binary!, ["daemon", "stop"]).catch(() => {});
     for (const [key, value] of Object.entries(previous)) {
@@ -111,17 +111,17 @@ test("an unnamed creation resumes a known operation and never resends an uncerta
 test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, async (t) => {
   const root = await realpath(await mkdtemp("/tmp/zp-test-"));
   const previousHome = process.env.HOME;
-  const previousBinary = process.env.ZOOTREE_PASEO_BIN;
+  const previousBinary = process.env.PASEO_ZOOTREE_BIN;
   const previousPath = process.env.PATH;
   process.env.HOME = root;
-  process.env.ZOOTREE_PASEO_BIN = binary;
+  process.env.PASEO_ZOOTREE_BIN = binary;
   const zt = (...args: string[]) => exec(binary!, args);
   t.after(async () => {
     await zt("daemon", "stop").catch(() => {});
     if (previousHome === undefined) delete process.env.HOME;
     else process.env.HOME = previousHome;
-    if (previousBinary === undefined) delete process.env.ZOOTREE_PASEO_BIN;
-    else process.env.ZOOTREE_PASEO_BIN = previousBinary;
+    if (previousBinary === undefined) delete process.env.PASEO_ZOOTREE_BIN;
+    else process.env.PASEO_ZOOTREE_BIN = previousBinary;
     if (previousPath === undefined) delete process.env.PATH;
     else process.env.PATH = previousPath;
     await rm(root, { recursive: true, force: true });
@@ -386,9 +386,9 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
 
 test("a busy Workspace exposes the existing Operation instead of a terminal error", { skip: !binary }, async (t) => {
   const root = await realpath(await mkdtemp("/tmp/zp-busy-"));
-  const previousEnv = { HOME: process.env.HOME, ZOOTREE_PASEO_BIN: process.env.ZOOTREE_PASEO_BIN };
+  const previousEnv = { HOME: process.env.HOME, PASEO_ZOOTREE_BIN: process.env.PASEO_ZOOTREE_BIN };
   process.env.HOME = root;
-  process.env.ZOOTREE_PASEO_BIN = binary;
+  process.env.PASEO_ZOOTREE_BIN = binary;
   const zt = (...args: string[]) => exec(binary!, args);
   t.after(async () => {
     await zt("daemon", "stop").catch(() => {});

@@ -10,7 +10,7 @@ import { branchSwitch, cancelChange, detail, repo, workspace, type Diagnostics }
 
 export const exec = promisify(execFile);
 const minimum = "0.2.3";
-const installHelp = "请在 Paseo daemon 主机安装 Zootree 0.2.3，并将 zootree 加入 daemon 的 PATH，或设置 ZOOTREE_PASEO_BIN 为可执行文件绝对路径后重启 daemon。https://github.com/weineel/zootree/releases/tag/v0.2.3";
+const installHelp = "请在 Paseo daemon 主机安装 Zootree 0.2.3，并将 zootree 加入 daemon 的 PATH，或设置 PASEO_ZOOTREE_BIN 为可执行文件绝对路径后重启 daemon。https://github.com/weineel/zootree/releases/tag/v0.2.3";
 const operationError = z.object({
   code: z.string(), message: z.string(), switches: z.array(branchSwitch).optional(),
   repos: z.array(z.string()).optional(), changes: z.array(cancelChange).optional(), operation_id: z.string().optional(),
@@ -42,8 +42,8 @@ export class ZootreeError extends Error {
 }
 
 async function findBinary(): Promise<string> {
-  const override = process.env.ZOOTREE_PASEO_BIN?.trim();
-  if (override && !isAbsolute(override)) throw new Error("ZOOTREE_PASEO_BIN 必须是绝对路径。");
+  const override = process.env.PASEO_ZOOTREE_BIN?.trim();
+  if (override && !isAbsolute(override)) throw new Error("PASEO_ZOOTREE_BIN 必须是绝对路径。");
   const executable = process.platform === "win32" ? "zootree.exe" : "zootree";
   const candidates = override ? [override] : (process.env.PATH ?? "").split(delimiter)
     .filter(isAbsolute).map((directory) => join(directory, executable));

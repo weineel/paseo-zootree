@@ -1,14 +1,14 @@
-# zootree-paseo 首版执行目标
+# paseo-zootree 首版执行目标
 
-> 本文保留首版执行目标。2026-11-28 的 UI/UX 修订以 [设计系统](docs/design-system.md) 为准：导航名为 Zootree，移除评审列及其操作入口，保留历史数据兼容。
+> 本文保留首版执行目标，并更新项目名和插件 ID。首版使用的旧 ID 为 `zootree-paseo`。2026-11-28 的 UI/UX 修订以 [设计系统](docs/design-system.md) 为准：导航名为 Zootree，移除评审列及其操作入口，保留历史数据兼容。
 
-实现可安装的 `zootree-paseo` 插件。用户能在 Paseo 的独立看板创建多仓任务，为每个仓库选择目标分支，启动 Paseo 原生 Agent，并完成、取消或重开任务。用户也能从插件设置为 Codex 或 Claude Code 安装官方 `zootree-usage`。完成条件是用真实 Paseo 和 Zootree 跑通下文的验收场景。
+实现可安装的 `paseo-zootree` 插件。用户能在 Paseo 的独立看板创建多仓任务，为每个仓库选择目标分支，启动 Paseo 原生 Agent，并完成、取消或重开任务。用户也能从插件设置为 Codex 或 Claude Code 安装官方 `zootree-usage`。完成条件是用真实 Paseo 和 Zootree 跑通下文的验收场景。
 
 [首版待办](docs/v1-backlog.md)记录已确认的范围与依赖。交付提供本地目录安装和 Git 安装说明。首版使用 daemon 主机上已安装的 Zootree，内置 Zootree 可执行文件、迁移 Orca 看板历史和提交 Paseo 插件市场均留到后续。
 
 ## 1. 建立插件并接入已安装的 Zootree（待办 3）
 
-- 用 Paseo 插件 SDK 建立客户端和 daemon 入口，插件 ID 使用 `zootree-paseo`。以本机 Paseo `0.17.5` 和 Zootree `0.2.3` 为验收环境，在实际 daemon 环境核对可执行路径和版本。
+- 用 Paseo 插件 SDK 建立客户端和 daemon 入口，插件 ID 使用 `paseo-zootree`。以本机 Paseo `0.17.5` 和 Zootree `0.2.3` 为首版验收环境，在实际 daemon 环境核对可执行路径和版本。
 - 通过已安装的 Zootree 读取仓库和任务、执行生命周期操作。复用 daemon 用户已有的 Zootree 数据，缺失或不兼容时在插件中显示可定位的错误与安装指引。Backlog、In Review 标记及 Paseo 工作区关联由插件持久化。
 - **阶段验收**要求 Paseo 成功加载插件。在隔离测试环境中，用 Zootree CLI 创建任务并更新状态，确认插件读取到同一任务及其新状态。验证 Zootree 缺失时的界面反馈。
 

@@ -7,7 +7,7 @@ import files from "../server/official-skill.json" with { type: "json" };
 import { manageSkill } from "../server/skills.ts";
 
 test("installs the official tree once per provider and preserves modified files", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "zootree-paseo-skill-"));
+  const root = await mkdtemp(join(tmpdir(), "paseo-zootree-skill-"));
   const previous = { CODEX_HOME: process.env.CODEX_HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
   process.env.CODEX_HOME = join(root, "codex");
   process.env.CLAUDE_CONFIG_DIR = join(root, "claude");
@@ -40,7 +40,7 @@ test("installs the official tree once per provider and preserves modified files"
 });
 
 test("does not take ownership of an existing same-name directory", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "zootree-paseo-conflict-"));
+  const dir = await mkdtemp(join(tmpdir(), "paseo-zootree-conflict-"));
   const previous = process.env.CODEX_HOME;
   process.env.CODEX_HOME = dir;
   t.after(async () => {
@@ -57,7 +57,7 @@ test("does not take ownership of an existing same-name directory", async (t) => 
 
 test("a failed write leaves skill installation retryable", { skip: process.platform === "win32" }, async (t) => {
   const { execFileSync } = await import("node:child_process");
-  const dir = await mkdtemp(join(tmpdir(), "zootree-paseo-write-failure-"));
+  const dir = await mkdtemp(join(tmpdir(), "paseo-zootree-write-failure-"));
   const old = process.env.CODEX_HOME;
   process.env.CODEX_HOME = dir;
   t.after(async () => {

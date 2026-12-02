@@ -12,10 +12,10 @@ const binary = process.env.ZOOTREE_TEST_BIN;
 
 test("real completion scopes merge and push while preserving whole-task cleanup and archive retry", { skip: !binary }, async (t) => {
   const root = await realpath(await mkdtemp("/tmp/zp-done-repos-"));
-  const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, ZOOTREE_PASEO_BIN: process.env.ZOOTREE_PASEO_BIN };
+  const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, PASEO_ZOOTREE_BIN: process.env.PASEO_ZOOTREE_BIN };
   process.env.HOME = root;
   process.env.XDG_CONFIG_HOME = join(root, ".config");
-  process.env.ZOOTREE_PASEO_BIN = binary;
+  process.env.PASEO_ZOOTREE_BIN = binary;
   const zt = (...args: string[]) => exec(binary!, args);
   const git = async (path: string, ...args: string[]) => (await exec("git", ["-C", path, ...args])).stdout.trim();
   t.after(async () => {
