@@ -60,7 +60,7 @@ export function canOpen(task: Task): boolean {
   return (task.status === "in_progress" || !!task.workspaceId) && task.followUp !== "archive";
 }
 
-const retryLabels = { launch: "重试 Paseo 会话", reopen: "重试打开工作区", archive: "重试归档工作区" };
+const retryLabels = { launch: "重试 Paseo 会话", reopen: "重试打开工作区", archive: "重试清理 Paseo 关联" };
 export function primaryAction(card: Card): { kind: "create" | "start" | "open" | "reopen" | "retry"; label: string; icon: string } {
   if (card.kind === "backlog") return { kind: "create", label: "转 TODO", icon: "ArrowRight" };
   const task = card.task;

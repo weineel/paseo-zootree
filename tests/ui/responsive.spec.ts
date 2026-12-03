@@ -55,7 +55,7 @@ test.describe("touch phone", () => {
     await page.getByRole("menuitem", { name: "完成", exact: true }).tap();
     await expect(page.getByRole("button", { name: "合并并完成", exact: true })).toBeVisible();
     expect((await page.getByRole("dialog").boundingBox())!.height).toBeGreaterThanOrEqual(844);
-    const clean = page.getByRole("checkbox", { name: "清理 worktree 并归档 Paseo 工作区" });
+    const clean = page.getByRole("checkbox", { name: "清理 worktree 并移除对应 Paseo 项目" });
     await clean.tap(); await expect(clean).not.toBeChecked();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);

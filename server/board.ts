@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { agentConfig, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type Detail, type Outcome, type Workspace } from "../shared/rpc.ts";
 import { State, type TaskState, type TrackedOperation } from "./state.ts";
 import { exec, message, OperationPending, Zootree, ZootreeError, type Operation } from "./zootree.ts";
+import { removePaseoProject } from "./paseo-projects.ts";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Track = (id: string) => void;
@@ -53,11 +54,16 @@ function stateFor(task: Workspace, metadata?: TaskState): TaskState {
   return metadata?.createdAt === task.created_at ? metadata : { createdAt: task.created_at };
 }
 
+function sameDirectory(left: string | undefined, right: string) {
+  return !!left && isAbsolute(left) && resolve(left) === resolve(right);
+}
+
 export class BoardService {
   private readonly busy = new Set<string>();
   private readonly processing = new Set<string>();
 
-  constructor(readonly zootree = new Zootree(), private readonly state = new State()) {}
+  constructor(readonly zootree = new Zootree(), private readonly state = new State(),
+    private readonly removeProject: (projectId: string) => Promise<void> = removePaseoProject) {}
 
   async snapshot(paseo?: Paseo): Promise<Board> {
     const diagnostics = await this.zootree.diagnose();
@@ -74,10 +80,10 @@ export class BoardService {
       if (tasks.status === "rejected") throw tasks.reason;
       fallback.workspaces = await Promise.all(tasks.value.map(async (task) => {
         const info = stateFor(task, saved.tasks[task.name]);
-        const needsArchive = archived(task) && info.workspaceId && !info.archivedInPaseo
-          && (info.followUp === "archive" || !(await directoryExists(task.workspace_dir).catch(() => true)));
-        if (needsArchive && paseo && info.followUp !== "archive" && !this.busy.has(task.name)
-            && !saved.operations.some((entry) => !entry.result && actionKey(entry.input) === task.name)) {
+        const needsArchive = archived(task) && (info.workspaceId || info.projectId) && !info.paseoCleanupComplete
+          && (info.followUp === "archive" || !(await directoryExists(task.workspace_dir).catch(() => false)));
+        if (needsArchive && paseo && info.followUp !== "archive" && this.busy.size === 0
+            && !saved.operations.some((entry) => !entry.result)) {
           void this.act({ kind: "retry", name: task.name, createdAt: task.created_at }, paseo);
         }
         return {
@@ -85,7 +91,7 @@ export class BoardService {
           followUp: needsArchive ? "archive" as const
             : task.status === "in_progress" && info.followUp !== "archive" ? info.followUp ?? null : null,
           inReview: task.status === "in_progress" && info.inReview === true,
-          workspaceId: info.archivedInPaseo ? null : info.workspaceId ?? null,
+          workspaceId: info.archivedInPaseo || info.paseoCleanupComplete ? null : info.workspaceId ?? null,
           agentId: info.agentId ?? null,
         };
       }));
@@ -389,24 +395,29 @@ export class BoardService {
       throw new Error(`找不到 Zootree 工作区目录 ${task.workspace_dir}。`);
     }
     const saved = stateFor(task, this.state.read().tasks[task.name]);
-    if (saved.workspaceId && !saved.archivedInPaseo) {
-      const ref = paseo.workspaces.ref(saved.workspaceId);
+    const workspacePath = await realpath(task.workspace_dir);
+    let ref = saved.workspaceId && !saved.archivedInPaseo ? paseo.workspaces.ref(saved.workspaceId) : undefined;
+    if (ref) {
       const active = await ref.refresh();
       if (active?.archivingAt) throw new Error("Paseo 正在归档此工作区，请稍后重试。");
-      if (active?.workspaceDirectory && await realpath(active.workspaceDirectory).catch(() => null) === await realpath(task.workspace_dir)) {
-        return ref;
+      if (!active?.workspaceDirectory || await realpath(active.workspaceDirectory).catch(() => null) !== workspacePath) {
+        ref = undefined;
       }
     }
-    const ref = await paseo.workspaces.open(task.workspace_dir);
-    if (saved.workspaceId !== ref.id && task.title.trim() && !ref.current()?.title) {
+    ref ??= await paseo.workspaces.open(task.workspace_dir);
+    const titlePending = !!((saved.workspaceId !== ref.id || saved.workspaceTitlePending) && task.title.trim() && !ref.current()?.title);
+    // Record the new association before optional title updates can fail.
+    this.save(task, {
+      workspaceId: ref.id, projectId: ref.projectId ?? undefined, workspacePath, workspaceSourcePath: resolve(task.workspace_dir),
+      workspaceTitlePending: titlePending || undefined, archivedInPaseo: undefined, paseoCleanupComplete: undefined,
+      ...(saved.workspaceId === ref.id ? {} : { agentId: undefined }),
+    });
+    if (titlePending) {
       try { await ref.setTitle(task.title); } catch (error) {
         throw new Error(`设置 Paseo 工作区标题失败。 ${message(error)}`);
       }
+      this.save(task, { workspaceTitlePending: undefined });
     }
-    this.save(task, {
-      workspaceId: ref.id, archivedInPaseo: undefined,
-      ...(saved.workspaceId === ref.id ? {} : { agentId: undefined }),
-    });
     return ref;
   }
 
@@ -478,25 +489,57 @@ export class BoardService {
   private async finish(task: Workspace, paseo: Paseo): Promise<Outcome> {
     if (!archived(task)) throw new Error(`Zootree 仍处于 ${task.status} 状态，请刷新后核对。`);
     const saved = stateFor(task, this.state.read().tasks[task.name]);
-    const keepDirectory = await directoryExists(task.workspace_dir);
-    if (keepDirectory || !saved.workspaceId || saved.archivedInPaseo) {
+    if ((!saved.workspaceId && !saved.projectId) || saved.paseoCleanupComplete) {
       this.save(task, { inReview: false, followUp: undefined, provider: undefined, model: undefined, agentConfig: undefined, prompt: undefined, agentRequest: undefined });
       return { state: "ok" };
     }
     this.save(task, { inReview: false, followUp: "archive", provider: undefined, model: undefined, agentConfig: undefined, prompt: undefined, agentRequest: undefined });
     try {
-      const workspace = paseo.workspaces.ref(saved.workspaceId);
-      const active = await workspace.refresh();
+      if (await directoryExists(task.workspace_dir)) {
+        this.save(task, { followUp: undefined });
+        return { state: "ok" };
+      }
+      const recordedSource = saved.workspaceSourcePath ?? saved.workspacePath;
+      if (recordedSource && !sameDirectory(recordedSource, task.workspace_dir)) {
+        this.save(task, { paseoCleanupComplete: true, followUp: undefined });
+        return { state: "ok", warnings: ["任务目录与已记录的 Paseo 关联目录不同，已跳过移除旧关联。"] };
+      }
+      const workspace = saved.workspaceId ? paseo.workspaces.ref(saved.workspaceId) : undefined;
+      const active = await workspace?.refresh();
       if (active?.archivingAt) throw new Error("Paseo 正在归档，请稍后核对结果。");
-      if (active) {
+      const expectedPath = saved.workspacePath ?? task.workspace_dir;
+      const matchesTaskDirectory = (path: string | undefined) => sameDirectory(path, expectedPath) || sameDirectory(path, task.workspace_dir);
+      const projects = (await paseo.projects.list()).projects;
+      if (active && !matchesTaskDirectory(active.workspaceDirectory)) {
+        this.save(task, { paseoCleanupComplete: true, followUp: undefined });
+        return { state: "ok", warnings: ["Paseo 工作区已关联其他目录，无法确认本任务关联，已跳过移除。"] };
+      }
+      const projectId = active?.projectId ?? saved.projectId;
+      const exactProjects = projects.filter((entry) => matchesTaskDirectory(entry.projectRootPath));
+      const project = projectId ? projects.find((entry) => entry.projectId === projectId)
+        : exactProjects.length === 1 ? exactProjects[0] : undefined;
+      if (!projectId && !active && exactProjects.length > 1) {
+        this.save(task, { paseoCleanupComplete: true, followUp: undefined });
+        return { state: "ok", warnings: ["存在多个同目录 Paseo 项目，关联不明确，已跳过移除。"] };
+      }
+      if (project) this.save(task, { projectId: project.projectId });
+      if (await directoryExists(task.workspace_dir)) throw new Error("任务目录已重新出现，未清理 Paseo 关联，请先核对任务目录。");
+      // A task-root project depends on the removed directory. Shared roots keep their other contents.
+      if (project && matchesTaskDirectory(project.projectRootPath)) {
+        if (await directoryExists(project.projectRootPath)) throw new Error("Paseo 项目的实际目录仍存在，未移除项目，请先核对目录清理结果。");
+        await this.removeProject(project.projectId);
+        if ((await paseo.projects.list()).projects.some((entry) => entry.projectId === project.projectId)) {
+          throw new Error("Paseo 项目仍然存在，请稍后重试。");
+        }
+      } else if (active && workspace) {
         const result = await workspace.archive();
         if (result.error) throw new Error(result.error);
         if (await workspace.refresh()) throw new Error("Paseo 工作区仍然活跃。");
       }
-      this.save(task, { archivedInPaseo: true, followUp: undefined });
+      this.save(task, { archivedInPaseo: true, paseoCleanupComplete: true, followUp: undefined });
       return { state: "ok" };
     } catch (error) {
-      throw new Error(`Zootree 已清理工作区，Paseo 归档失败。 ${message(error)}`);
+      throw new Error(`Zootree 已清理工作区，Paseo 关联清理失败。 ${message(error)}`);
     }
   }
 }

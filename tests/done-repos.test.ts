@@ -70,7 +70,7 @@ test("real completion scopes merge and push while preserving whole-task cleanup 
       async refresh() { return active ? { workspaceDirectory: task.workspace_dir, archivingAt: null } : null; },
       async archive() { archiveCount++; if (archiveFails) throw new Error("Archive unavailable"); active = false; return { error: null }; },
     };
-    const paseo = { workspaces: { async open() { return ref; }, ref() { return ref; } } } as unknown as PluginHandlerContext["paseo"];
+    const paseo = { projects: { async list() { return { projects: [] }; } }, workspaces: { async open() { return ref; }, ref() { return ref; } } } as unknown as PluginHandlerContext["paseo"];
     const done = action.parse({
       kind: "done", ...target, strategy: "squash", clean: entry.clean, force: false, push: true,
       ...(entry.repos === undefined ? {} : { repos: entry.repos }),

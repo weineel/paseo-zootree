@@ -113,7 +113,7 @@ test("completion menu preserves defaults and branch confirmation requires an exp
   await expect(page.getByRole("menuitem", { name: "完成", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "完成", exact: true }).click();
   await expect(page.getByRole("button", { name: "squash", exact: true })).toBeFocused();
-  await expect(page.getByRole("checkbox", { name: "清理 worktree 并归档 Paseo 工作区" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "清理 worktree 并移除对应 Paseo 项目" })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "推送目标分支" })).not.toBeChecked();
   await page.getByRole("button", { name: "合并并完成", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "确认操作", exact: true });
@@ -161,7 +161,7 @@ test("cancel and reopen put focus on their first form control", async ({ page })
   await page.goto("/");
   await page.getByTestId("zootree-task-calm-forest").click({ button: "right" });
   await page.getByRole("menuitem", { name: "取消任务", exact: true }).click();
-  await expect(page.getByRole("checkbox", { name: "清理 worktree 并归档 Paseo 工作区" })).toBeFocused();
+  await expect(page.getByRole("checkbox", { name: "清理 worktree 并移除对应 Paseo 项目" })).toBeFocused();
   await page.keyboard.press("Escape");
   const done = page.getByTestId("zootree-task-clear-dawn"); await done.hover();
   await done.getByRole("button", { name: "重开", exact: true }).click();

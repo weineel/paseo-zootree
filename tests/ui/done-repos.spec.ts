@@ -15,7 +15,7 @@ test("repo selection survives resize and scopes branch confirmation", async ({ p
   await page.getByRole("checkbox", { name: "shared", exact: true }).uncheck();
   await page.getByRole("button", { name: "rebase", exact: true }).click();
   await page.getByRole("checkbox", { name: "推送目标分支", exact: true }).check();
-  await page.getByRole("checkbox", { name: "清理 worktree 并归档 Paseo 工作区", exact: true }).uncheck();
+  await page.getByRole("checkbox", { name: "清理 worktree 并移除对应 Paseo 项目", exact: true }).uncheck();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByText("要合并的仓库（1/3）", { exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "app", exact: true })).toBeChecked();
@@ -47,7 +47,7 @@ for (const width of [1440, 390]) test(`empty merge selection completes without m
   await expect(page.getByRole("button", { name: "merge", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "合并并完成", exact: true })).toBeEnabled();
   await page.getByRole("checkbox", { name: "api", exact: true }).uncheck();
-  const clean = page.getByRole("checkbox", { name: "清理 worktree 并归档 Paseo 工作区", exact: true });
+  const clean = page.getByRole("checkbox", { name: "清理 worktree 并移除对应 Paseo 项目", exact: true });
   await expect(clean).toBeEnabled(); await expect(clean).toBeChecked();
   await clean.uncheck();
   await page.getByRole("checkbox", { name: "强制继续（按 Zootree 的规则处理失败）", exact: true }).check();

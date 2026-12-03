@@ -184,6 +184,7 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
     },
   };
   const paseo = {
+    projects: { async list() { return { projects: [] }; } },
     providers: {
       async listAvailable() { return { providers: [{ provider: "codex", available: true }] }; },
       async listModels() { return { models: [{ id: "model-b" }, { id: "model-a", isDefault: true }] }; },
@@ -244,7 +245,7 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
   workspaceTitle = "手动修改的工作区名";
   assert.equal((await act({ kind: "open", ...target })).state, "ok");
   assert.equal(workspaceTitle, "手动修改的工作区名");
-  assert.equal(openCount, 3);
+  assert.equal(openCount, 2);
   assert.equal(launchCount, 2);
   assert.equal((await act({ kind: "review", ...target, value: true })).state, "ok");
   board = new BoardService(undefined, state);
@@ -261,7 +262,7 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
   assert.equal((await act({ ...keep, switches: keepAsk.switches })).state, "ok");
   assert.ok((await stat(first)).isDirectory());
   assert.equal((await act({ kind: "reopen", ...target })).state, "ok");
-  assert.equal(openCount, 3);
+  assert.equal(openCount, 2);
   await git(repos[0], "switch", "main");
   await writeFile(join(first, "second.txt"), "after reopen");
   await git(first, "add", "second.txt");
@@ -289,7 +290,7 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
   assert.equal((await board.snapshot()).workspaces[0].status, "in_progress");
   assert.equal(launchCount, 2);
   assert.equal((await act({ kind: "reopen", ...target })).state, "ok");
-  assert.equal(openCount, 4);
+  assert.equal(openCount, 3);
 
   const fromCli = "outside-paseo";
   await zt("create", "--title", "External", "--name", fromCli, "--branch", "test/external", "--repos", "r-a:target");
