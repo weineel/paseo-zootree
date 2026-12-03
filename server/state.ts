@@ -3,7 +3,7 @@ import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFi
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { backlogItem, boardOperation, name } from "../shared/rpc.ts";
+import { agentConfig, backlogItem, boardOperation, name } from "../shared/rpc.ts";
 
 const taskState = z.object({
   createdAt: z.string(),
@@ -15,6 +15,8 @@ const taskState = z.object({
   agentRequest: z.string().optional(),
   provider: z.string().optional(),
   model: z.string().optional(),
+  agentConfig: agentConfig.optional(),
+  prompt: z.string().optional(),
   followUp: z.enum(["launch", "reopen", "archive"]).optional(),
 });
 const trackedOperation = boardOperation.extend({

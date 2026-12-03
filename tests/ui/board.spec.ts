@@ -92,7 +92,7 @@ test("card selection previews details and keyboard opening remains a separate ac
   await expect(page.getByTestId("zootree-details")).toBeVisible();
 });
 
-test("draft protects unsaved input through resize and Escape", async ({ page }) => {
+test("draft survives resize and closing discards edits without confirmation", async ({ page }) => {
   await page.goto("/");
   const create = page.getByRole("button", { name: "新建 Backlog", exact: true });
   await expect(create).toBeVisible(); await create.click();
@@ -100,13 +100,10 @@ test("draft protects unsaved input through resize and Escape", async ({ page }) 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("textbox", { name: "标题", exact: true })).toHaveValue("保留这份未保存草稿");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "放弃未保存的修改？", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "继续编辑", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "标题", exact: true })).toHaveValue("保留这份未保存草稿");
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "放弃修改", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await page.evaluate(() => window.fixture.actions)).toEqual([]);
+  await create.click();
+  await expect(page.getByRole("textbox", { name: "标题", exact: true })).toHaveValue("");
 });
 
 test("completion menu preserves defaults and branch confirmation requires an explicit decision", async ({ page }) => {
@@ -142,7 +139,7 @@ test("background completion preserves another draft and remains available in ope
   await page.evaluate(() => window.fixture.finishOperation({ state: "ok", workspaceId: "workspace-swift-river", agentId: "agent-swift-river" }));
   await expect(page.getByRole("textbox", { name: "标题", exact: true })).toHaveValue("另一份未保存草稿");
   expect(await page.evaluate(() => window.fixture.navigations)).toEqual([]);
-  await page.keyboard.press("Escape"); await page.getByRole("button", { name: "放弃修改", exact: true }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "操作记录", exact: true }).click();
   await expect(page.getByRole("button", { name: "查看结果", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "查看结果", exact: true }).click();

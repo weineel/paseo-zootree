@@ -1,12 +1,12 @@
 import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BackHandler, Keyboard, View } from "react-native";
 import { actionRpc, boardRpc, dismissOperationRpc, stopOperationRpc, draftIdRpc, type Action, type Board, type BoardOperation } from "../shared/rpc.ts";
 import { CancelForm, DoneForm, DraftForm, ReopenForm, StartForm, workspaceTarget } from "./forms.tsx";
 import { confirmedRequest, type Backlog, type Card, type Confirmation, type Task } from "./layout-model.ts";
 import { BoardView } from "./board-view.tsx";
-import { Button, FormFrame, FormModal, Label, Note, Row, Surface, useColors } from "./ui.tsx";
+import { Button, FormFrame, FormModal, Label, Note, Surface, useColors, useInitialFocus } from "./ui.tsx";
 import { webDocument, type KeyInput } from "./web.ts";
 
 export type Dialog =
@@ -27,19 +27,17 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   const query = useQuery({ queryKey: key, queryFn: () => read({}),
     refetchInterval: (current) => current.state.data?.operations.some((entry) => !entry.result) ? 700 : 3000 });
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [deleteRequest, setDeleteRequest] = useState<Extract<Action, { kind: "delete-backlog" }> | null>(null);
   const [operationView, setOperationView] = useState<string | null>(null);
   const [recordsOpen, setRecordsOpen] = useState(false);
-  const [busy, setBusy] = useState(false), [dirty, setDirty] = useState(false), [discard, setDiscard] = useState(false);
-  const [submitted, setSubmitted] = useState(false), [restore, setRestore] = useState(0);
+  const [busy, setBusy] = useState(false), [restore, setRestore] = useState(0);
   const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
   const pending = useRef(false), intents = useRef(new Map<string, Intent>()), viewEpoch = useRef(0);
   const currentView = useRef(operationView); currentView.current = operationView;
-  const editFocus = useRef<{ focus?: () => void } | null>(null);
   const board = query.data;
   const job = board?.operations.find((entry) => entry.id === operationView);
   const confirmation: Confirmation | null = job?.result && ["switches", "uncommitted", "preview"].includes(job.result.state)
     ? { id: job.id, request: job.input, result: job.result as Confirmation["result"] } : null;
-  const setFormDirty = useCallback((value: boolean) => setDirty(value), []);
 
   const operate = async (fn: () => Promise<void>) => {
     if (pending.current) return;
@@ -50,20 +48,17 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   const close = () => {
     viewEpoch.current++;
     if (operationView) { const intent = intents.current.get(operationView); if (intent) intent.navigate = false; }
-    setDialog(null); setOperationView(null); setDirty(false); setSubmitted(false); setDiscard(false); setRestore((n) => n + 1);
+    setDialog(null); setDeleteRequest(null); setOperationView(null); setRestore((n) => n + 1);
   };
   const acknowledge = (id: string) => void operate(async () => { await dismiss({ id }); await query.refetch(); });
   const requestClose = () => {
-    if (confirmation) { acknowledge(confirmation.id); close(); return; }
-    if (dialog && dirty && !submitted) {
-      editFocus.current = webDocument()?.activeElement ?? null; Keyboard.dismiss(); setDiscard(true);
-    } else close();
+    if (confirmation) acknowledge(confirmation.id);
+    Keyboard.dismiss(); close();
   };
-  const continueEditing = () => { setDiscard(false); setTimeout(() => editFocus.current?.focus?.(), 0); };
   const dismissCurrent = useRef(() => {});
-  dismissCurrent.current = () => { if (discard) continueEditing(); else requestClose(); };
+  dismissCurrent.current = requestClose;
   useEffect(() => {
-    if (!dialog && !operationView && !discard) return;
+    if (!dialog && !operationView) return;
     const dismissTop = () => { dismissCurrent.current(); return true; };
     const key = (event: KeyInput) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); dismissTop(); }
@@ -72,11 +67,11 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     document?.addEventListener("keydown", key, true);
     const back = BackHandler.addEventListener("hardwareBackPress", dismissTop);
     return () => { document?.removeEventListener("keydown", key, true); back.remove(); };
-  }, [dialog, operationView, discard, dirty, submitted, confirmation?.id]);
+  }, [dialog, operationView]);
   const openDialog = (next: Dialog) => {
     viewEpoch.current++;
     setRecordsOpen(false);
-    setError(null); setNotice(null); setDirty(false); setSubmitted(false); setOperationView(null); setDialog(next);
+    setError(null); setNotice(null); setDeleteRequest(null); setOperationView(null); setDialog(next);
   };
   const createDraft = (item?: Backlog) => void operate(async () => {
     const epoch = viewEpoch.current;
@@ -85,7 +80,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   });
   const submit = (request: Action, dismissId?: string) => void operate(async () => {
     const epoch = viewEpoch.current, foreground = !!dialog || !!operationView;
-    if (foreground) { Keyboard.dismiss(); setSubmitted(true); setOperationView("submitting"); }
+    if (foreground) { Keyboard.dismiss(); setOperationView("submitting"); }
     try {
       if (dismissId) await dismiss({ id: dismissId });
       const { id } = await newDraft({});
@@ -97,7 +92,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
       cache.setQueryData<Board>(key, (data) => data ? { ...data, operations: [...data.operations.filter((entry) => entry.id !== result.id && entry.id !== dismissId), result] } : data);
       await query.refetch();
     } catch (error) {
-      if (foreground && viewEpoch.current === epoch) { setSubmitted(false); setOperationView(null); }
+      if (foreground && viewEpoch.current === epoch) setOperationView(null);
       throw error;
     }
   });
@@ -115,8 +110,6 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
           if (result.agentId) navigation.openAgent({ agentId: result.agentId, serverId: host.id });
           else if (result.workspaceId) navigation.openWorkspace({ workspaceId: result.workspaceId, serverId: host.id });
         }
-      } else if (result.state === "error") {
-        if (currentView.current === entry.id) setSubmitted(false);
       } else if (result.state === "observed") setNotice(result.message);
     }
   }, [board?.operations]);
@@ -132,25 +125,25 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   const requestStop = (id: string) => void operate(async () => {
     await stop({ id }); setNotice("已请求停止，正在等待 Zootree 的最终结果。"); await query.refetch();
   });
-  const showResult = (entry: BoardOperation) => { viewEpoch.current++; setError(null); setSubmitted(true); setOperationView(entry.id); setDialog(null); };
+  const showResult = (entry: BoardOperation) => { viewEpoch.current++; setError(null); setOperationView(entry.id); setDialog(null); };
   const changeRecords = (open: boolean) => { viewEpoch.current++; setRecordsOpen(open); };
   const formTitle = dialog?.type === "create" ? "创建 TODO" : dialog?.type === "backlog" ? dialog.item ? "编辑 Backlog" : "新建 Backlog"
     : dialog?.type === "start" ? "启动任务" : dialog?.type === "done" ? "完成任务" : dialog?.type === "cancel" ? "取消任务" : "重开任务";
-  const formProps = { busy, submit: (request: Action) => submit(request), onDirtyChange: setFormDirty };
+  const formProps = { hostId: host.id, busy, submit: (request: Action) => {
+    if (request.kind === "delete-backlog") { Keyboard.dismiss(); setDeleteRequest(request); }
+    else submit(request);
+  } };
   return <>
-    <BoardView host={host} board={board} loading={query.isPending} refreshing={query.isFetching} busy={busy} blocked={!!dialog || !!operationView || discard}
+    <BoardView host={host} board={board} loading={query.isPending} refreshing={query.isFetching} busy={busy} blocked={!!dialog || !!operationView}
       error={error ?? query.error?.message ?? null} notice={notice} restoreFocus={restore}
       recordsOpen={recordsOpen} onRecordsOpenChange={changeRecords}
       onRefresh={() => void query.refetch()} onSettings={openSettings} onNewBacklog={() => openDialog({ type: "backlog" })}
       onNewTask={() => createDraft()} onAction={action} onResult={showResult} onStop={requestStop} />
-    <FormModal title={discard ? "放弃未保存的修改？" : operationView ? confirmation ? "确认操作" : "操作进度与结果" : formTitle} open={!!dialog || !!operationView}
-      onRequestClose={() => dismissCurrent.current()}
-      onOpenChange={(open) => { if (!open) { if (discard) continueEditing(); else if (!confirmation) requestClose(); } }}>
-        {discard && <View style={{ padding: 20, gap: 16 }}><Label>关闭后，本次未保存的输入会丢失。</Label><Row style={{ justifyContent: "flex-end" }}>
-          <Button label="继续编辑" primary onPress={continueEditing} /><Button label="放弃修改" danger onPress={close} />
-        </Row></View>}
+    <FormModal title={deleteRequest ? "删除 Backlog？" : operationView ? confirmation ? "确认操作" : "操作进度与结果" : formTitle} open={!!dialog || !!operationView}
+      size={confirmation || deleteRequest ? "confirmation" : "form"}
+      onRequestClose={() => dismissCurrent.current()} dismissOnBackdrop={!confirmation && !deleteRequest}>
         {error && <View style={{ padding: 12 }}><Note danger>{error}</Note></View>}
-        {dialog && <View style={{ flex: 1, minHeight: 0, display: operationView || discard ? "none" : "flex" }}>
+        {dialog && <View style={{ flex: 1, minHeight: 0, display: operationView || deleteRequest ? "none" : "flex" }}>
           {dialog.type === "backlog" && <DraftForm {...formProps} type="backlog" item={dialog.item} id="" repos={[]} />}
           {dialog.type === "create" && <DraftForm {...formProps} type="create" item={dialog.item} id={dialog.id} repos={board?.repos ?? []} reposError={board?.reposError} />}
           {dialog.type === "start" && <StartForm {...formProps} task={dialog.task} />}
@@ -158,10 +151,12 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
           {dialog.type === "cancel" && <CancelForm {...formProps} task={dialog.task} />}
           {dialog.type === "reopen" && <ReopenForm {...formProps} task={dialog.task} />}
         </View>}
+        {deleteRequest && <DeleteBacklogConfirmation title={dialog?.type === "backlog" ? dialog.item?.title ?? "" : ""} busy={busy}
+          onExit={() => setDeleteRequest(null)} onConfirm={() => { setDeleteRequest(null); submit(deleteRequest); }} />}
         {operationView && (confirmation ? <ConfirmationView value={confirmation} busy={busy}
           onExit={requestClose} onConfirm={() => { const next = confirmedRequest(confirmation); if (next) submit(next, confirmation.id); }} />
           : <OperationView job={job} busy={busy} returnToRecords={recordsOpen} onClose={close} onStop={() => requestStop(operationView)}
-            onBack={dialog && job?.result?.state === "error" ? () => { setOperationView(null); setSubmitted(false); } : undefined} />)}
+            onBack={dialog && job?.result?.state === "error" ? () => setOperationView(null) : undefined} />)}
     </FormModal>
   </>;
 }
@@ -187,7 +182,7 @@ function OperationView({ job, busy, returnToRecords, onClose, onStop, onBack }: 
 function ConfirmationView({ value, busy, onExit, onConfirm }: { value: Confirmation; busy: boolean; onExit: () => void; onConfirm: () => void }) {
   const c = useColors(), { result } = value;
   const title = result.state === "switches" ? "确认切换分支" : result.state === "preview" ? "确认覆盖 worktree" : "确认丢弃未提交改动";
-  return <FormFrame footer={<>
+  return <FormFrame fitContent footer={<>
     <Button label="退出操作" disabled={busy} onPress={onExit} />
     <Button label={result.state === "switches" ? "确认切换并继续" : result.state === "preview" ? "确认覆盖并重开" : "确认丢弃并取消"}
       primary={result.state === "switches"} danger={result.state !== "switches"} disabled={busy} onPress={onConfirm} />
@@ -205,5 +200,18 @@ function ConfirmationView({ value, busy, onExit, onConfirm }: { value: Confirmat
     </> : <><Note danger>继续会删除以下仓库中已确认的未提交改动。</Note>
       {result.changes.map((change) => <Label key={change.repo} selectable mono>{change.repo}</Label>)}
     </>}
+  </FormFrame>;
+}
+
+function DeleteBacklogConfirmation({ title, busy, onExit, onConfirm }: {
+  title: string; busy: boolean; onExit: () => void; onConfirm: () => void;
+}) {
+  const first = useInitialFocus();
+  return <FormFrame fitContent footer={<>
+    <Button elementRef={first} label="取消删除" disabled={busy} onPress={onExit} />
+    <Button label="确认删除 Backlog" danger disabled={busy} onPress={onConfirm} />
+  </>}>
+    <Label bold>{title}</Label>
+    <Note danger>删除后，这条已保存的 Backlog 无法恢复。</Note>
   </FormFrame>;
 }

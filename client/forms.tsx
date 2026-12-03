@@ -1,13 +1,13 @@
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
-import { branchesRpc, detailRpc, type Action, type Board } from "../shared/rpc.ts";
-import { Button, Field, FormFrame, Glyph, Label, Note, Row, Toggle, useColors, useDirty, useInitialFocus } from "./ui.tsx";
+import { branchesRpc, detailRpc, taskPrompt, type Action, type Board } from "../shared/rpc.ts";
+import { Button, Field, FormFrame, Glyph, Label, Note, Row, Toggle, useColors, useInitialFocus } from "./ui.tsx";
 
 export type Task = Board["workspaces"][number];
 export type Backlog = Board["backlog"][number];
-type FormProps = { busy: boolean; submit: (action: Action) => void; onDirtyChange?: (value: boolean) => void };
+type FormProps = { hostId: string; busy: boolean; submit: (action: Action) => void };
 type Strategy = Extract<Action, { kind: "done" }>["strategy"];
 type Repositories = Extract<Action, { kind: "create" }>["repos"];
 
@@ -15,18 +15,19 @@ export function workspaceTarget(task: Task) {
   return { name: task.name, createdAt: task.created_at };
 }
 
-export function DraftForm({ type, item, id, repos, reposError, busy, submit, onDirtyChange }: FormProps & {
+export function DraftForm({ type, item, id, repos, reposError, hostId, busy, submit }: FormProps & {
   type: "backlog" | "create"; item?: Backlog; id: string; repos: Board["repos"]; reposError?: string | null;
 }) {
   const [title, setTitle] = useState(item?.title ?? "");
   const [description, setDescription] = useState(item?.description ?? "");
   const [selected, setSelected] = useState<Repositories>([]);
-  useDirty(title !== (item?.title ?? "") || description !== (item?.description ?? "") || selected.length > 0, onDirtyChange);
   const canSave = !!title.trim() && (type === "backlog" || (selected.length > 0 && selected.every((repo) => repo.target_branch)));
   function setBranch(name: string, value: string | null) {
     setSelected((previous) => {
-      const remaining = previous.filter((repo) => repo.name !== name);
-      return value === null ? remaining : [...remaining, { name, target_branch: value }];
+      if (value === null) return previous.filter((repo) => repo.name !== name);
+      return previous.some((repo) => repo.name === name)
+        ? previous.map((repo) => repo.name === name ? { name, target_branch: value } : repo)
+        : [...previous, { name, target_branch: value }];
     });
   }
   return <FormFrame footer={<>
@@ -40,26 +41,31 @@ export function DraftForm({ type, item, id, repos, reposError, busy, submit, onD
     <Field label="标题" value={title} onChange={setTitle} autoFocus />
     <Field label="描述" value={description} onChange={setDescription} multiline />
     {type === "create" && <>
-      <View style={{ gap: 4 }}><Label bold>仓库和目标分支</Label><Label muted variant="small">为每个仓库选择一个本地目标分支。</Label></View>
+      <View style={{ gap: 4 }}><Label bold>仓库和目标分支</Label><Label muted variant="small">勾选仓库后默认使用当前分支，也可改选其他本地分支。</Label></View>
       {reposError ? <Note danger>{reposError}</Note> : repos.length === 0 && <Note>使用 Zootree CLI 登记仓库后，刷新任务列表。</Note>}
-      {repos.map((repo) => <RepoPicker key={repo.name} repo={repo}
+      {repos.map((repo) => <RepoPicker key={repo.name} repo={repo} hostId={hostId}
         selected={selected.find((entry) => entry.name === repo.name)?.target_branch}
         setBranch={(branch) => setBranch(repo.name, branch)} />)}
     </>}
   </FormFrame>;
 }
 
-function RepoPicker({ repo, selected, setBranch }: {
-  repo: Board["repos"][number]; selected?: string; setBranch: (branch: string | null) => void;
+function RepoPicker({ repo, hostId, selected, setBranch }: {
+  repo: Board["repos"][number]; hostId: string; selected?: string; setBranch: (branch: string | null) => void;
 }) {
   const getBranches = useRpc(branchesRpc);
   const c = useColors();
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(false);
-  const { data, error, isPending, refetch } = useQuery({
-    queryKey: ["zootree", "branches", repo.name, repo.path], queryFn: () => getBranches({ name: repo.name }),
-    enabled: selected !== undefined, staleTime: 10_000,
+  const { data, error, isPending, isFetching, refetch } = useQuery({
+    queryKey: ["zootree", "branches", hostId, repo.name, repo.path], queryFn: () => getBranches({ name: repo.name }),
+    enabled: selected !== undefined, staleTime: 0, refetchOnWindowFocus: false,
   });
+  useEffect(() => {
+    if (selected === "" && !isFetching && !error && !data?.error && data?.currentBranch && data.branches.includes(data.currentBranch)) {
+      setBranch(data.currentBranch); setExpanded(false);
+    }
+  }, [selected, isFetching, error, data, setBranch]);
   const branch = (data?.branches.includes(selected ?? "") ? selected : "") || "";
   const matches = data?.branches.filter((branch) => branch.toLowerCase().includes(search.toLowerCase())) ?? [];
   return <View style={{ gap: 7, padding: 10, borderWidth: 1, borderColor: c.border, borderRadius: 8 }}>
@@ -76,6 +82,7 @@ function RepoPicker({ repo, selected, setBranch }: {
         <Button label="重试读取分支" onPress={() => void refetch()} />
       </Row>}
       {data && !data.error && <>
+        <Label muted variant="small">{data.currentBranch ? `当前分支：${data.currentBranch}` : "当前未检出本地分支，请手动选择目标分支。"}</Label>
         <Button label={branch ? `${repo.name} · ${branch}` : `选择 ${repo.name} 的目标分支`}
           onPress={() => setExpanded(!expanded)} />
         {expanded && <>
@@ -94,17 +101,30 @@ function RepoPicker({ repo, selected, setBranch }: {
 
 const providerNames: Record<string, string> = { codex: "Codex", claude: "Claude Code" };
 
-export function StartForm({ task, busy, submit, onDirtyChange }: FormProps & { task: Task }) {
+export function StartForm({ task, hostId, busy, submit }: FormProps & { task: Task }) {
   const paseo = usePaseo();
+  const getDetail = useRpc(detailRpc);
   const [provider, setProvider] = useState("");
-  useDirty(provider !== "", onDirtyChange);
+  const [profileId, setProfileId] = useState("");
+  const [prompt, setPrompt] = useState<string | null>(null);
   const { data, error, isPending, refetch } = useQuery({
-    queryKey: ["zootree", "providers"], queryFn: () => paseo.providers.listAvailable(),
+    queryKey: ["zootree", "providers", hostId], queryFn: () => paseo.providers.listAvailable(),
   });
+  const profiles = useQuery({
+    queryKey: ["zootree", "agent-profiles", hostId], queryFn: async () => (await paseo.config.get()).config.agentProfiles ?? [],
+  });
+  const detail = useQuery({
+    queryKey: ["zootree", "detail", hostId, task.name, task.created_at], queryFn: () => getDetail({ name: task.name }),
+  });
+  const defaultPrompt = detail.data ? taskPrompt(detail.data) : task.title;
+  const value = prompt ?? defaultPrompt;
   const available = data?.providers.filter((provider) => provider.available) ?? [];
+  const selectedProfile = profiles.data?.find((profile) => profile.id === profileId);
+  const canStart = available.some((entry) => entry.provider === (profileId ? selectedProfile?.provider : provider))
+    && (prompt !== null || !!detail.data) && !!value.trim();
   const first = useInitialFocus(!isPending && available.length > 0);
-  return <FormFrame footer={<Button label="创建 worktree 并启动会话" icon="Play" primary disabled={busy || !available.some((p) => p.provider === provider)}
-    onPress={() => submit({ kind: "start", ...workspaceTarget(task), provider })} />}>
+  return <FormFrame footer={<Button label="创建 worktree 并启动会话" icon="Play" primary disabled={busy || !canStart}
+    onPress={() => submit({ kind: "start", ...workspaceTarget(task), ...(profileId ? { profileId } : { provider }), prompt: value })} />}>
     <Note>为任务创建 worktree，并在 Paseo 中开始原生会话。</Note>
     <Label bold>Paseo provider</Label>
     {isPending && <Label muted>正在读取当前主机的 provider…</Label>}
@@ -112,11 +132,31 @@ export function StartForm({ task, busy, submit, onDirtyChange }: FormProps & { t
     {data?.error && <Label danger>{data.error}</Label>}
     {data && !data.error && !available.length && <Label muted>此主机暂无可用 provider。请在 Paseo 设置检查。</Label>}
     <Row>{available.map(({ provider: id }, index) => <Button key={id} elementRef={index === 0 ? first : undefined} label={providerNames[id] ?? id}
-      selected={provider === id} onPress={() => setProvider(id)} />)}</Row>
+      selected={provider === id} onPress={() => { setProvider(id); setProfileId(""); }} />)}</Row>
+    <Label bold>Agent profiles</Label>
+    {profiles.isPending && <Label muted>正在读取当前主机的 profiles…</Label>}
+    {profiles.error && <Row><Label danger>读取 Agent profiles 失败：{profiles.error.message}</Label>
+      <Button label="重试读取 profiles" onPress={() => void profiles.refetch()} /></Row>}
+    {profiles.data?.length === 0 && <Label muted>尚未保存 Agent profile，可在 Paseo 主机设置中添加。</Label>}
+    <Row>{profiles.data?.map((profile) => {
+      const enabled = available.some((entry) => entry.provider === profile.provider);
+      return <Button key={profile.id} label={enabled ? profile.name : `${profile.name}（provider 不可用）`}
+        selected={profileId === profile.id} disabled={!enabled}
+        onPress={() => { setProfileId(profile.id); setProvider(""); }} />;
+    })}</Row>
+    {selectedProfile && <View style={{ gap: 4 }}>
+      <Label muted>{providerNames[selectedProfile.provider] ?? selectedProfile.provider} · {selectedProfile.model || "默认模型"}</Label>
+      {!!selectedProfile.notes && <Label muted>{selectedProfile.notes}</Label>}
+    </View>}
+    <Field label="启动 prompt" value={value} onChange={setPrompt} multiline hint="作为新会话的首条用户消息发送。" />
+    {detail.isPending && prompt === null && <Label muted>正在读取完整任务描述…</Label>}
+    {detail.error && <Row><Label danger>读取任务描述失败：{detail.error.message}</Label>
+      <Button label="重试读取任务描述" onPress={() => void detail.refetch()} /></Row>}
+    <Row><Button label="恢复任务内容" disabled={!detail.data || prompt === null} onPress={() => setPrompt(null)} /></Row>
   </FormFrame>;
 }
 
-export function DoneForm({ task, busy, submit, onDirtyChange }: FormProps & { task: Task }) {
+export function DoneForm({ task, busy, submit }: FormProps & { task: Task }) {
   const first = useInitialFocus();
   const [strategy, setStrategy] = useState<Strategy>("squash");
   const [clean, setClean] = useState(true);
@@ -124,7 +164,6 @@ export function DoneForm({ task, busy, submit, onDirtyChange }: FormProps & { ta
   const [force, setForce] = useState(false);
   const [repos, setRepos] = useState(() => task.repos.map((repo) => repo.name));
   const merging = repos.length > 0;
-  useDirty(strategy !== "squash" || !clean || push || force || repos.length !== task.repos.length, onDirtyChange);
   return <FormFrame footer={<Button label={merging ? "合并并完成" : "仅完成任务"} icon={merging ? "GitMerge" : "Check"}
     primary disabled={busy} onPress={() => submit({
     kind: "done", ...workspaceTarget(task), strategy, clean, push: merging && push, force, repos,
@@ -146,10 +185,9 @@ export function DoneForm({ task, busy, submit, onDirtyChange }: FormProps & { ta
   </FormFrame>;
 }
 
-export function CancelForm({ task, busy, submit, onDirtyChange }: FormProps & { task: Task }) {
+export function CancelForm({ task, busy, submit }: FormProps & { task: Task }) {
   const first = useInitialFocus();
   const [clean, setClean] = useState(true);
-  useDirty(!clean, onDirtyChange);
   return <FormFrame footer={<Button label="确认取消任务" icon="CircleSlash" danger disabled={busy}
     onPress={() => submit({ kind: "cancel", ...workspaceTarget(task), clean })} />}>
     <Note>取消后，任务分支的改动不会合入目标分支。</Note>
@@ -157,12 +195,11 @@ export function CancelForm({ task, busy, submit, onDirtyChange }: FormProps & { 
   </FormFrame>;
 }
 
-export function ReopenForm({ task, busy, submit, onDirtyChange }: FormProps & { task: Task }) {
+export function ReopenForm({ task, busy, submit }: FormProps & { task: Task }) {
   const first = useInitialFocus();
   const [showOptions, setShowOptions] = useState(false);
   const [from, setFrom] = useState("");
   const [overwrite, setOverwrite] = useState("");
-  useDirty(from !== "" || overwrite !== "", onDirtyChange);
   const overwriteRepos = overwrite.split("\n").map((line) => line.trim()).filter(Boolean);
   return <FormFrame footer={<Button label={overwriteRepos.length ? "预览恢复计划" : "确认重开任务"} icon="RotateCcw" primary disabled={busy} onPress={() => submit({
     kind: "reopen", ...workspaceTarget(task), from: from.split("\n").map((line) => line.trim()).filter(Boolean),

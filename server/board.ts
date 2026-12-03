@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { name as workspaceName, type Action, type Board, type BoardOperation, type Detail, type Outcome, type Workspace } from "../shared/rpc.ts";
+import { agentConfig, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type Detail, type Outcome, type Workspace } from "../shared/rpc.ts";
 import { State, type TaskState, type TrackedOperation } from "./state.ts";
 import { exec, message, OperationPending, Zootree, ZootreeError, type Operation } from "./zootree.ts";
 
@@ -177,13 +177,22 @@ export class BoardService {
     })().catch((error) => console.error("无法保存 Zootree 操作状态", message(error)));
   }
 
-  async branches(name: string): Promise<string[]> {
+  async branches(name: string): Promise<{ branches: string[]; currentBranch: string | null }> {
     const repo = (await this.zootree.repos()).find((repo) => repo.name === name);
     if (!repo) throw new Error(`找不到已登记仓库 ${name}。`);
-    const { stdout } = await exec("git", ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], {
+    const options = {
       cwd: repo.path === "~" ? homedir() : /^~[\\/]/.test(repo.path) ? join(homedir(), repo.path.slice(2)) : repo.path, timeout: 8000,
-    });
-    return stdout.trim().split("\n").filter(Boolean);
+    };
+    const [listing, current] = await Promise.all([
+      exec("git", ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], options),
+      exec("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], options).catch((error: unknown) => {
+        if (error && typeof error === "object" && "code" in error && error.code === 1) return null;
+        throw error;
+      }),
+    ]);
+    const branches = listing.stdout.trim().split("\n").filter(Boolean);
+    const currentBranch = current?.stdout.trim() ?? "";
+    return { branches, currentBranch: branches.includes(currentBranch) ? currentBranch : null };
   }
 
   async act(input: Action, paseo: Paseo, accepted?: Track): Promise<Outcome> {
@@ -232,12 +241,19 @@ export class BoardService {
           return saved.followUp === "launch" ? this.launch(task, paseo) : this.open(task, paseo);
         }
         if (task.status !== "pending") throw new Error("只有 TODO 任务可以启动。");
-        const provider = (await paseo.providers.listAvailable()).providers.find((provider) => provider.provider === input.provider);
-        if (!provider?.available) throw new Error(`此主机的 Paseo provider ${input.provider} 不可用。`);
-        const model = await this.providerModel(input.provider, paseo);
+        await Promise.all(task.repos.map(async (repo) => {
+          if (!repo.target_branch) return;
+          const { branches } = await this.branches(repo.name);
+          if (!branches.includes(repo.target_branch)) {
+            throw new Error(`仓库 ${repo.name} 的目标分支 ${repo.target_branch} 已不存在。请恢复该分支后重试，或重新创建 TODO 选择其他分支。`);
+          }
+        }));
+        const config = await this.launchConfig(input, paseo);
+        const prompt = input.prompt ?? taskPrompt(task);
+        if (!prompt.trim()) throw new Error("请输入启动 prompt。");
         const result = await this.zootree.mutate(`${operation}/start`, { no_multiplexer: true, run_agent: false }, (id) => {
           this.save(task, {
-            provider: input.provider, model, agentRequest: saved.agentRequest ?? randomUUID(), followUp: "launch",
+            agentConfig: config, prompt, agentRequest: saved.agentRequest ?? randomUUID(), followUp: "launch",
           });
           accepted?.(id);
         });
@@ -405,10 +421,33 @@ export class BoardService {
     }
   }
 
-  private async providerModel(provider: string, paseo: Paseo) {
+  private async launchConfig(input: Extract<Action, { kind: "start" }>, paseo: Paseo): Promise<NonNullable<TaskState["agentConfig"]>> {
+    const profile = input.profileId
+      ? (await paseo.config.get()).config.agentProfiles?.find((entry) => entry.id === input.profileId)
+      : undefined;
+    if (input.profileId && !profile) throw new Error("所选 Agent profile 已不存在，请重新选择。");
+    const provider = profile?.provider ?? input.provider;
+    if (!provider) throw new Error("请选择 provider 或 Agent profile。");
+    const available = (await paseo.providers.listAvailable()).providers.find((entry) => entry.provider === provider);
+    if (!available?.available) throw new Error(`此主机的 Paseo provider ${provider} 不可用。`);
+    const model = await this.providerModel(provider, paseo, profile?.model);
+    return agentConfig.parse({
+      provider: `${provider}/${model}`,
+      ...(profile ? {
+        modeId: profile.modeId, thinkingOptionId: profile.thinkingOptionId,
+        options: { ...profile.featureValues, ...profile.options },
+        systemPrompt: typeof profile.systemPrompt === "string" ? profile.systemPrompt : undefined,
+      } : {}),
+    });
+  }
+
+  private async providerModel(provider: string, paseo: Paseo, modelId?: string) {
     const { models, error } = await paseo.providers.listModels(provider);
-    const model = models?.find((candidate) => candidate.isDefault) ?? models?.[0];
-    if (!model || error) throw new Error(error ?? `Paseo provider ${provider} 没有可用模型。`);
+    const model = modelId ? models?.find((candidate) => candidate.id === modelId)
+      : models?.find((candidate) => candidate.isDefault) ?? models?.[0];
+    if (!model || error) throw new Error(error ?? (modelId
+      ? `Paseo provider ${provider} 的模型 ${modelId} 不可用，请更新 Agent profile。`
+      : `Paseo provider ${provider} 没有可用模型。`));
     return model.id;
   }
 
@@ -419,14 +458,15 @@ export class BoardService {
     });
     const saved = stateFor(task, this.state.read().tasks[task.name]);
     if (saved.agentId) return { state: "ok", workspaceId: ref.id, agentId: saved.agentId };
-    if (!saved.provider || !saved.agentRequest) throw new Error("缺少待启动的 Paseo provider。");
+    if ((!saved.agentConfig && !saved.provider) || !saved.agentRequest) throw new Error("缺少待启动的 Paseo 配置。");
     try {
-      const model = saved.model ?? await this.providerModel(saved.provider, paseo);
-      if (!saved.model) this.save(task, { model });
+      // Old pending launches stored provider/model separately. Keep them recoverable.
+      const config = saved.agentConfig ?? { provider: `${saved.provider}/${saved.model ?? await this.providerModel(saved.provider!, paseo)}` };
+      const prompt = saved.prompt ?? taskPrompt(task);
+      if (!saved.agentConfig) this.save(task, { agentConfig: config, prompt });
       const agent = await ref.agents.create({
         idempotencyKey: saved.agentRequest, agentId: saved.agentRequest, clientMessageId: saved.agentRequest,
-        config: { provider: `${saved.provider}/${model}` }, title: task.title,
-        prompt: [task.title, task.description].filter(Boolean).join("\n\n"),
+        config, title: task.title, prompt,
       });
       this.save(task, { agentId: agent.id, followUp: undefined });
       return { state: "ok", workspaceId: ref.id, agentId: agent.id };
@@ -440,10 +480,10 @@ export class BoardService {
     const saved = stateFor(task, this.state.read().tasks[task.name]);
     const keepDirectory = await directoryExists(task.workspace_dir);
     if (keepDirectory || !saved.workspaceId || saved.archivedInPaseo) {
-      this.save(task, { inReview: false, followUp: undefined, provider: undefined, model: undefined, agentRequest: undefined });
+      this.save(task, { inReview: false, followUp: undefined, provider: undefined, model: undefined, agentConfig: undefined, prompt: undefined, agentRequest: undefined });
       return { state: "ok" };
     }
-    this.save(task, { inReview: false, followUp: "archive", provider: undefined, model: undefined, agentRequest: undefined });
+    this.save(task, { inReview: false, followUp: "archive", provider: undefined, model: undefined, agentConfig: undefined, prompt: undefined, agentRequest: undefined });
     try {
       const workspace = paseo.workspaces.ref(saved.workspaceId);
       const active = await workspace.refresh();

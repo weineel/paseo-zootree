@@ -1,10 +1,16 @@
 import { useCallback } from "react";
 import type { RpcDefinition } from "./store.ts";
-import { rpc } from "./store.ts";
+import { launchFixture, rpc } from "./store.ts";
 
 export function useRpc(definition: RpcDefinition) {
   return useCallback((input: unknown) => rpc(definition.name, input), [definition.name]);
 }
 export function usePaseo() {
-  return { providers: { listAvailable: async () => ({ providers: [{ provider: "codex", available: true }, { provider: "claude", available: true }], error: null }) } };
+  return {
+    providers: { listAvailable: async () => ({ providers: [{ provider: "codex", available: true }, { provider: "claude", available: true }], error: null }) },
+    config: { async get() {
+      if (launchFixture.profilesError) throw new Error(launchFixture.profilesError);
+      return { config: { agentProfiles: structuredClone(launchFixture.profiles) } };
+    } },
+  };
 }

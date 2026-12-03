@@ -10,6 +10,16 @@ export const workspace = z.object({
   branch: z.string(), repos: z.array(repoRef), created_at: z.string(),
 });
 export const detail = workspace.extend({ description: z.string() });
+export function taskPrompt(task: { title: string; description: string }) {
+  return [task.title, task.description].filter(Boolean).join("\n\n");
+}
+export const agentConfig = z.object({
+  provider: z.string().min(1),
+  modeId: z.string().optional(),
+  thinkingOptionId: z.string().optional(),
+  options: z.record(z.string(), z.unknown()).optional(),
+  systemPrompt: z.string().optional(),
+});
 export const draft = z.object({ title: z.string().trim().min(1), description: z.string() });
 export const backlogItem = draft.extend({ id: z.string().uuid(), created_at: z.string().optional() });
 export const branchSwitch = z.object({
@@ -34,7 +44,10 @@ export const action = z.discriminatedUnion("kind", [
     repos: z.array(repoRef.extend({ target_branch: z.string().min(1) })).min(1),
   }),
   workspaceAction.extend({ kind: z.literal("review"), value: z.boolean() }),
-  workspaceAction.extend({ kind: z.literal("start"), provider: z.string().min(1) }),
+  workspaceAction.extend({
+    kind: z.literal("start"), provider: z.string().min(1).optional(), profileId: z.string().min(1).optional(),
+    prompt: z.string().refine((value) => value.trim().length > 0, "请输入启动 prompt。").optional(),
+  }).refine((value) => Boolean(value.provider) !== Boolean(value.profileId), "请选择 provider 或 Agent profile。"),
   workspaceAction.extend({ kind: z.literal("open") }),
   workspaceAction.extend({ kind: z.literal("retry") }),
   workspaceAction.extend({
@@ -74,7 +87,7 @@ export const boardRpc = defineRpc({
 });
 export const branchesRpc = defineRpc({
   name: "board.branches", input: z.object({ name }),
-  output: z.object({ branches: z.array(z.string()), error: z.string().nullable() }),
+  output: z.object({ branches: z.array(z.string()), currentBranch: z.string().nullable(), error: z.string().nullable() }),
 });
 export const detailRpc = defineRpc({
   name: "board.detail", input: z.object({ name }),

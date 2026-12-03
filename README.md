@@ -47,10 +47,12 @@ paseo plugin ls paseo-zootree
 
 ## 看板
 
-1. 用 `zootree repo add /absolute/path/to/repo --name repo --default-target-branch main` 在 daemon 主机登记仓库。新建 TODO 时为每个仓库选择一个本地分支。Zootree 为新任务分配与 CLI 相同的双词工作区名，例如 `tall-dawn`。Backlog 草稿可编辑、删除或转为 TODO。
-2. 从 TODO 启动，选择当前主机可用的 Paseo provider。插件将 Zootree 任务标题用作首次关联的 Paseo 工作区标题，并保留 Paseo 中已有的自定义标题。插件使用 provider 的默认模型，若模型列表未标记默认值，则使用首个模型。首条用户消息包含任务标题和描述。卡片主操作按状态显示；点按查看详情，更多菜单保留其他操作。评审列及其操作入口已移除，旧评审任务仍归入 In Progress，不影响任务与会话历史。
+1. 用 `zootree repo add /absolute/path/to/repo --name repo --default-target-branch main` 在 daemon 主机登记仓库。新建 TODO 时只需勾选仓库，插件默认预选源仓库当前本地分支，也可手动改选；detached HEAD 时须手动选择，读取失败可重试。创建时保存目标分支名，启动按该分支最新提交创建 worktree；启动前发现目标分支已删除时会阻止启动，提示恢复分支或重新创建 TODO。Zootree 为新任务分配与 CLI 相同的双词工作区名，例如 `tall-dawn`。Backlog 草稿可编辑、删除或转为 TODO。
+2. 从 TODO 启动，选择当前主机可用的 Paseo provider 或已保存的 Agent profile。直接选择 provider 时使用默认模型，若模型列表未标记默认值，则使用首个模型；选择 profile 时应用其模型、模式、思考级别和 provider 选项，配置包含 system prompt 时也会传给新会话。启动 prompt 默认预填任务标题和完整描述，可编辑或恢复任务内容，作为首条用户消息发送。提交后保存配置和 prompt，启动失败重试沿用本次提交内容。插件将 Zootree 任务标题用作首次关联的 Paseo 工作区标题，并保留 Paseo 中已有的自定义标题。卡片主操作按状态显示；点按查看详情，更多菜单保留其他操作。评审列及其操作入口已移除，旧评审任务仍归入 In Progress，不影响任务与会话历史。
 3. 完成时可选择要合并的仓库，默认全选；支持 Zootree 的 squash、rebase、merge，以及推送、清理和强制选项。全部不选时可“仅完成任务”，不合并或推送代码。清理仍作用于全部仓库的 worktree，包括未选仓库；不勾选清理则全部保留。Zootree 要求切换注册仓库的分支时，界面列出各仓库、当前分支、目标分支和待合入的任务分支。取消时如需丢弃未提交改动，界面再次确认。
 4. 保留 worktree 时保留 Paseo 工作区。清理后，Paseo 归档工作区及其会话历史。重开会先经 Zootree 恢复目录，然后打开或复用工作区，用户可自行开始新会话。遇到无法恢复的任务分支或占用路径时，重开表单提供 Zootree 的来源和覆盖选项。
+
+关闭操作表单会直接放弃未提交修改，不再二次询问。已提交操作继续执行，已保存的 Backlog 不受影响。分支切换、丢弃改动、覆盖 worktree 和删除已保存 Backlog 仍需要确认，使用各端居中、按内容适配的小弹窗。
 5. 看板同步 CLI 任务变化，也可手动刷新。遇到同一任务正在运行的 Zootree Operation，看板会跟踪已有操作，允许先返回看板、查看最终结果或请求停止。任务和关联保存在 Paseo daemon profile 的 `paseo-zootree/board.json`。Zootree 已完成而 Paseo 后续步骤失败时，使用卡片上的专用重试按钮。CLI 清理关联工作区后，插件会在下次读取看板时同步归档。
 
 工具栏的“操作记录”历史图标用于回看进度、结果和待确认操作，默认收起以保留任务浏览空间。入口显示进行中数量及待确认/新失败提示；打开后优先展示处理中和待确认记录。

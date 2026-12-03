@@ -12,9 +12,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(detailRpc, ({ name }) => board.zootree.info(name));
   server.handle(branchesRpc, async ({ name }) => {
     try {
-      return { branches: await board.branches(name), error: null };
+      return { ...await board.branches(name), error: null };
     } catch (error) {
-      return { branches: [], error: message(error) };
+      return { branches: [], currentBranch: null, error: message(error) };
     }
   });
   server.handle(actionRpc, ({ id, action }, { paseo }) => board.submit(id, action, paseo));

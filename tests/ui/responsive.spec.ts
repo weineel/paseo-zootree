@@ -58,7 +58,9 @@ test.describe("touch phone", () => {
     const clean = page.getByRole("checkbox", { name: "清理 worktree 并归档 Paseo 工作区" });
     await clean.tap(); await expect(clean).not.toBeChecked();
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "继续编辑", exact: true }).tap();
-    await expect(clean).not.toBeChecked();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByTestId("zootree-task-calm-forest").getByRole("button", { name: "更多操作", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "完成", exact: true }).tap();
+    await expect(clean).toBeChecked();
   });
 });

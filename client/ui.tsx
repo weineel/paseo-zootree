@@ -1,7 +1,7 @@
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AccessibilityInfo, KeyboardAvoidingView, Modal as NativeModal, Pressable, SafeAreaView, Text, View, useWindowDimensions, type GestureResponderEvent, type TextStyle, type ViewStyle } from "react-native";
 import { palette, tokens } from "./design-system.ts";
 import { focusView, webDocument, type KeyInput } from "./web.ts";
@@ -84,10 +84,12 @@ export function useModalDismiss(active: boolean, dismiss: () => void) {
 }
 
 /** SDK 0.17.5 fixes compact sheets at 65%/90%; forms need one stable, full-height tree. */
-export function FormModal({ title, open, onOpenChange, onRequestClose, children }: {
-  title: string; open: boolean; onOpenChange: (open: boolean) => void; onRequestClose: () => void; children: ReactNode;
+export function FormModal({ title, open, onRequestClose, dismissOnBackdrop = true, size = "form", children }: {
+  title: string; open: boolean; onRequestClose: () => void; dismissOnBackdrop?: boolean;
+  size?: "form" | "confirmation"; children: ReactNode;
 }) {
   const c = useColors(), ui = useUi();
+  const confirmation = size === "confirmation";
   useEffect(() => {
     if (!open) return;
     // BoardContent handles Escape on keydown; RNW's keyup must not dismiss it twice.
@@ -97,15 +99,18 @@ export function FormModal({ title, open, onOpenChange, onRequestClose, children 
   }, [open]);
   return <NativeModal visible={open} transparent animationType="none" accessibilityLabel={title} onRequestClose={onRequestClose}>
     <KeyboardAvoidingView enabled={ui.platform !== "web"} behavior={ui.platform === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
-      <View style={{ flex: 1, padding: ui.compact ? 0 : 20, alignItems: "center", justifyContent: "center" }}>
-        <Pressable testID="zootree-form-backdrop" tabIndex={-1} accessible={false} onPress={() => onOpenChange(false)}
+      <View style={{ flex: 1, padding: confirmation ? tokens.confirmation.inset : ui.compact ? 0 : 20, alignItems: "center", justifyContent: "center" }}>
+        <Pressable testID="zootree-form-backdrop" tabIndex={-1} accessible={false} onPress={() => { if (dismissOnBackdrop) onRequestClose(); }}
           style={{ position: "absolute", inset: 0, backgroundColor: "rgba(0,0,0,.35)" }} />
-        <SafeAreaView style={{ width: "100%", maxWidth: ui.compact ? undefined : tokens.control.maxFormWidth, height: ui.compact ? "100%" : "85%",
-          minHeight: 0, borderRadius: ui.compact ? 0 : tokens.radius.detail, backgroundColor: c.surface0, overflow: "hidden" }}>
+        <SafeAreaView testID="zootree-form-panel" style={{ width: "100%",
+          maxWidth: confirmation ? tokens.confirmation.width : ui.compact ? undefined : tokens.control.maxFormWidth,
+          height: confirmation ? undefined : ui.compact ? "100%" : "85%",
+          maxHeight: confirmation ? ui.height * tokens.confirmation.maxHeightRatio : undefined,
+          minHeight: 0, borderRadius: confirmation || !ui.compact ? tokens.radius.detail : 0, backgroundColor: c.surface0, overflow: "hidden" }}>
           <Row style={{ padding: 12, borderBottomWidth: .5, borderColor: c.border, flexWrap: "nowrap", justifyContent: "space-between" }}>
-            <Label bold variant="lg" lines={2}>{title}</Label><Button label="关闭" icon="X" iconOnly kind="plain" onPress={() => onOpenChange(false)} />
+            <Label bold variant="lg" lines={2}>{title}</Label><Button label="关闭" icon="X" iconOnly kind="plain" onPress={onRequestClose} />
           </Row>
-          <View style={{ flex: 1, minHeight: 0 }}>{children}</View>
+          <View style={{ flex: confirmation ? undefined : 1, flexShrink: 1, minHeight: 0 }}>{children}</View>
         </SafeAreaView>
       </View>
     </KeyboardAvoidingView>
@@ -222,10 +227,10 @@ export function Note({ children, danger, icon = "Info" }: { children: ReactNode;
 }
 
 /** The host owns safe-area/keyboard clearance; only the body scrolls. */
-export function FormFrame({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
+export function FormFrame({ children, footer, fitContent = false }: { children: ReactNode; footer?: ReactNode; fitContent?: boolean }) {
   const c = useColors(), ui = useUi();
-  return <View style={{ flex: 1, minHeight: 0 }}>
-    <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" onScroll={ui.hideHint}
+  return <View style={{ flex: fitContent ? undefined : 1, flexShrink: 1, minHeight: 0 }}>
+    <ScrollView style={{ flexGrow: fitContent ? 0 : 1, flexShrink: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled" onScroll={ui.hideHint}
       contentContainerStyle={{ padding: ui.compact ? 12 : 20, gap: 16 }}>
       {children}
     </ScrollView>
@@ -233,10 +238,6 @@ export function FormFrame({ children, footer }: { children: ReactNode; footer?: 
       <Row style={{ justifyContent: "flex-end" }}>{footer}</Row>
     </View>}
   </View>;
-}
-
-export function useDirty(value: boolean, onChange?: (value: boolean) => void) {
-  useLayoutEffect(() => { onChange?.(value); }, [value, onChange]);
 }
 
 export function useInitialFocus(ready = true) {

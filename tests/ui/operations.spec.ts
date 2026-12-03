@@ -59,6 +59,9 @@ test("confirmation stays signaled until explicit exit and returns to records wit
   await expect(page.getByTestId("zootree-operations-alert")).toBeVisible();
   await page.getByRole("button", { name: "查看确认", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "确认操作", exact: true })).toContainText("当前分支 main → 目标分支 develop");
+  const panel = await page.getByTestId("zootree-form-panel").boundingBox();
+  expect(panel!.width).toBeLessThanOrEqual(520);
+  expect(panel!.height).toBeLessThan(500);
   await page.getByTestId("zootree-form-backdrop").click({ position: { x: 2, y: 2 } });
   await expect(page.getByRole("dialog", { name: "确认操作", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "退出操作", exact: true }).click();

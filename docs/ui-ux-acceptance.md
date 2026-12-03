@@ -2,6 +2,31 @@
 
 实现规范见 [设计系统](design-system.md)，决策记录见 [对齐记录](ui-ux-alignment.md)。以下接缝沿公开入口观察行为，不检查组件内部状态。
 
+## 2026-12-03：启动配置、弹窗与 TODO 分支默认值
+
+按 [R1–R4 已确认决策](modal-and-todo-ux.md)实现，同时纳入同次会话已授权的 Agent profile 与可编辑启动 prompt。
+
+| 验证边界 / 环境 | 本次结果 |
+| --- | --- |
+| 类型与格式 | `npm run typecheck`、`git diff --cached --check` 通过 |
+| BoardService/RPC、Git、Zootree 与 Paseo 替身 | 完整 `npm test` **29 passed、0 skipped（13.7s）**。设置 `ZOOTREE_TEST_BIN` 使用相邻 checkout 的 Zootree 可执行文件；隔离 HOME、临时仓库和 daemon。包含真实 detached HEAD、删除已保存目标分支时任务保持 pending、恢复分支后启动；Paseo 使用测试替身，不调用真实模型 |
+| 真实 UI 组件 + SDK/RPC 替身 | 完整 Playwright **47 passed（48.1s）**。覆盖关闭直接丢弃修改、已保存草稿不受影响、取消或确认删除、三类业务确认在 1440/390 宽度的内容适配、长正文独立滚动且按钮可达、仅选仓库自动预选当前分支、detached 手选、读取失败重试、显式选择保持、取消后重新勾选读取最新当前分支，以及 profile/prompt 的提交与恢复 |
+| TDD 定向验证 | 先观察到旧关闭提醒导致关闭用例失败、原分支查询缺少当前分支、仅勾选仓库不能创建、删除目标分支仍被 Zootree 回退启动；对应实现后定向用例通过 |
+| 真实 Paseo 宿主 / 原生端 | 本轮未重跑真实 Paseo Desktop/Web 或 iOS/Android 设备验收。浏览器 fixture 不能替代原生安全区、软键盘与系统返回验收；未重载或发布本机插件 |
+
+关闭已提交操作的面板仍保持后台执行和操作记录，迟到的提交响应不会重开已关闭表单。历史 pending launch 的 provider/model 数据可恢复，已提交 profile 配置和 prompt 在重启后的失败重试中保持一致。
+
+本次自动化验证只操作临时隔离仓库，没有修改或清理用户日常任务。分支存在性检查位于插件发起启动之前，未修改 Zootree 源码；检查与实际执行之间的竞态属于已确认限制。
+
+### implement 两轴代码审查
+
+固定基线为 `b82c172853d43ae655f8c6f7c528e3a13d8558d0`，对包含新增文件的暂存快照分别进行独立只读审查；审查代理未独立重跑测试。
+
+- **Standards：0 项。** 新 UI 保持 React Native 组件与宿主主题色，确认尺寸集中在 `tokens.confirmation`；共享 schema、默认 prompt 和旧状态兼容符合现有结构。没有确定的文档规范违反或值得报告的 baseline smell。
+- **Spec：0 项。** 未发现遗漏、额外范围或实现错误。关闭链路、三类确认与 Backlog 删除、分支默认/异常/启动检查，以及 profile/prompt 的应用和恢复均符合已确认方案。
+
+后续章节保留此前验收快照；其中“未保存退出保护”的旧行为已由本次直接关闭规则替代。
+
 ## 2026-12-02：完成任务选择合并仓库
 
 按 [Q1–Q4 已确认决策](task-completion-repos.md)实现：合并策略下方展示当前任务的仓库与目标分支，默认全选；空选可“仅完成任务”，禁用策略和推送。清理仍作用于整个任务的全部 worktree，界面明确提示。

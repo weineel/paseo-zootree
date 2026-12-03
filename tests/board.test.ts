@@ -317,7 +317,7 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
   const repoConfig = join(root, ".config/zootree/repos/r-a.toml");
   const repoContents = await readFile(repoConfig, "utf8");
   await writeFile(repoConfig, repoContents.replace(/^path = .+$/m, 'path = "~/r-a"'));
-  assert.ok((await board.branches("r-a")).includes("target"));
+  assert.ok((await board.branches("r-a")).branches.includes("target"));
   await writeFile(repoConfig, "path =");
   const degraded = await board.snapshot();
   assert.equal(degraded.diagnostics.error, null);

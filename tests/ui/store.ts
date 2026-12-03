@@ -3,6 +3,19 @@ import type { Action, Board, BoardOperation, Outcome } from "../../shared/rpc.ts
 export type RpcDefinition = { name: string };
 export const navigations: string[] = [];
 export const actions: Action[] = [];
+export const branchFixture: Record<string, { branches: string[]; currentBranch: string | null; error: string | null; delay: number }> = {
+  app: { branches: ["main", "develop", "feature/mobile"], currentBranch: "feature/mobile", error: null, delay: 0 },
+  api: { branches: ["main", "develop", "feature/mobile"], currentBranch: "main", error: null, delay: 0 },
+};
+export const launchFixture: {
+  profiles: { id: string; name: string; provider: string; model?: string; notes?: string }[];
+  profilesError: string | null; detailDelay: number; description: string;
+} = {
+  profiles: [{ id: "review", name: "代码审查", provider: "codex", model: "model-review", notes: "审查正确性和测试覆盖。" },
+    { id: "offline", name: "离线配置", provider: "unavailable" }],
+  profilesError: null, detailDelay: 0,
+  description: "保留现有多仓生命周期，通过五个泳道查看任务。这里是完整的任务描述和工作区信息。",
+};
 const task = (name: string, status: Board["workspaces"][number]["status"], title: string) => ({
   name, title, status, workspace_dir: `/fixtures/workspaces/${name}`, branch: `zootree/${name}`,
   created_at: "2026-11-28T00:00:00Z", repos: [{ name: "app", target_branch: "main" }, { name: "api", target_branch: "develop" }, { name: "shared", target_branch: "main" }],
@@ -36,10 +49,15 @@ export async function rpc(name: string, raw: unknown): Promise<unknown> {
     if (draftDelay) await new Promise((resolve) => setTimeout(resolve, draftDelay));
     return { id: crypto.randomUUID() };
   }
-  if (name === "board.branches") return { branches: ["main", "develop", "feature/mobile"], error: null };
+  if (name === "board.branches") {
+    const branch = branchFixture[input.name as string];
+    if (branch.delay) await new Promise((resolve) => setTimeout(resolve, branch.delay));
+    return structuredClone(branch);
+  }
   if (name === "board.detail") {
+    if (launchFixture.detailDelay) await new Promise((resolve) => setTimeout(resolve, launchFixture.detailDelay));
     const entry = board.workspaces.find((item) => item.name === input.name);
-    return { ...entry, description: "保留现有多仓生命周期，通过五个泳道查看任务。这里是完整的任务描述和工作区信息。" };
+    return { ...entry, description: launchFixture.description };
   }
   if (name === "board.act") {
     if (requestDelay) await new Promise((resolve) => setTimeout(resolve, requestDelay));

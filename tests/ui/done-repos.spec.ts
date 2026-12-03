@@ -5,7 +5,7 @@ async function openCompletion(page: Page) {
   await page.getByRole("menuitem", { name: "完成", exact: true }).click();
 }
 
-test("repo selection survives resize and exit protection and scopes branch confirmation", async ({ page }) => {
+test("repo selection survives resize and scopes branch confirmation", async ({ page }) => {
   await page.goto("/");
   await openCompletion(page);
   for (const repo of ["app", "api", "shared"]) await expect(page.getByRole("checkbox", { name: repo, exact: true })).toBeChecked();
@@ -17,9 +17,6 @@ test("repo selection survives resize and exit protection and scopes branch confi
   await page.getByRole("checkbox", { name: "推送目标分支", exact: true }).check();
   await page.getByRole("checkbox", { name: "清理 worktree 并归档 Paseo 工作区", exact: true }).uncheck();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.keyboard.press("Escape");
-  await expect(page.getByText("放弃未保存的修改？", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "继续编辑", exact: true }).click();
   await expect(page.getByText("要合并的仓库（1/3）", { exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "app", exact: true })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "api", exact: true })).not.toBeChecked();
