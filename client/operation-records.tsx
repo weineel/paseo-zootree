@@ -8,7 +8,7 @@ import { focusView, useDialogFocus } from "./web.ts";
 
 const actionLabels: Record<Action["kind"], string> = {
   "save-backlog": "保存 Backlog", "delete-backlog": "删除 Backlog", create: "创建 TODO", review: "更新任务标记",
-  start: "启动任务", open: "打开工作区", retry: "重试 Paseo 步骤", done: "完成任务", cancel: "取消任务", reopen: "重开任务",
+  start: "启动任务", open: "打开工作区", retry: "重试 Paseo 步骤", done: "完成任务", cancel: "取消任务", delete: "删除取消任务", reopen: "重开任务",
 };
 const needsConfirmation = (job: BoardOperation) => !!job.result && ["switches", "uncommitted", "preview"].includes(job.result.state);
 

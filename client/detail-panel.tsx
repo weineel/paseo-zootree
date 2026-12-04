@@ -84,6 +84,7 @@ function DetailBody({ card, session, busy, onClose, onAction, index, count, onSt
       ...(card.task.status === "in_progress" ? [{ label: "完成", kind: "done" as const, icon: "CircleCheck" }] : []),
       ...((card.task.status === "done" || card.task.status === "canceled") && primary.kind !== "reopen" ? [{ label: "重开", kind: "reopen" as const, icon: "RotateCcw" }] : []),
       ...(card.task.status !== "done" && card.task.status !== "canceled" ? [{ label: "取消任务", kind: "cancel" as const, icon: "CircleSlash", danger: true }] : []),
+      ...(card.task.status === "canceled" ? [{ label: "删除任务", kind: "delete" as const, icon: "Trash2", danger: true }] : []),
     ];
   return <View testID="zootree-details" style={{ flex: 1, minHeight: 0 }}>
     <Row style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: .5, borderColor: c.border, justifyContent: "space-between" }}>

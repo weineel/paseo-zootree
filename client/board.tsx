@@ -5,14 +5,14 @@ import { BackHandler, Keyboard, View } from "react-native";
 import { actionRpc, boardRpc, dismissOperationRpc, stopOperationRpc, draftIdRpc, type Action, type Board, type BoardOperation } from "../shared/rpc.ts";
 import { CancelForm, DoneForm, DraftForm, ReopenForm, StartForm, workspaceTarget } from "./forms.tsx";
 import { confirmedRequest, type Backlog, type Card, type Confirmation, type Task } from "./layout-model.ts";
-import { BoardView } from "./board-view.tsx";
+import { BoardView, type CardAction } from "./board-view.tsx";
 import { Button, FormFrame, FormModal, Label, Note, Surface, useColors, useInitialFocus } from "./ui.tsx";
 import { webDocument, type KeyInput } from "./web.ts";
 
 export type Dialog =
   | { type: "backlog"; item?: Backlog }
   | { type: "create"; id: string; item?: Backlog }
-  | { type: "done" | "cancel" | "start" | "reopen"; task: Task };
+  | { type: "done" | "cancel" | "start" | "reopen" | "delete"; task: Task };
 type Intent = { navigate: boolean; handled: boolean; epoch: number };
 
 export function BoardScreen(props: PluginScreenProps & { openSettings: () => void }) {
@@ -114,13 +114,13 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     }
   }, [board?.operations]);
 
-  const action = (card: Card, kind: "create" | "edit" | "start" | "open" | "done" | "cancel" | "reopen" | "retry") => {
+  const action = (card: Card, kind: CardAction) => {
     if (card.kind === "backlog") {
       if (kind === "edit") openDialog({ type: "backlog", item: card.draft }); else createDraft(card.draft);
       return;
     }
     if (kind === "open" || kind === "retry") submit({ kind, ...workspaceTarget(card.task) });
-    else if (kind === "start" || kind === "done" || kind === "cancel" || kind === "reopen") openDialog({ type: kind, task: card.task });
+    else if (kind === "start" || kind === "done" || kind === "cancel" || kind === "reopen" || kind === "delete") openDialog({ type: kind, task: card.task });
   };
   const requestStop = (id: string) => void operate(async () => {
     await stop({ id }); setNotice("已请求停止，正在等待 Zootree 的最终结果。"); await query.refetch();
@@ -128,7 +128,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   const showResult = (entry: BoardOperation) => { viewEpoch.current++; setError(null); setOperationView(entry.id); setDialog(null); };
   const changeRecords = (open: boolean) => { viewEpoch.current++; setRecordsOpen(open); };
   const formTitle = dialog?.type === "create" ? "创建 TODO" : dialog?.type === "backlog" ? dialog.item ? "编辑 Backlog" : "新建 Backlog"
-    : dialog?.type === "start" ? "启动任务" : dialog?.type === "done" ? "完成任务" : dialog?.type === "cancel" ? "取消任务" : "重开任务";
+    : dialog?.type === "start" ? "启动任务" : dialog?.type === "done" ? "完成任务" : dialog?.type === "cancel" ? "取消任务" : dialog?.type === "delete" ? "删除取消任务？" : "重开任务";
   const formProps = { hostId: host.id, busy, submit: (request: Action) => {
     if (request.kind === "delete-backlog") { Keyboard.dismiss(); setDeleteRequest(request); }
     else submit(request);
@@ -140,8 +140,8 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
       onRefresh={() => void query.refetch()} onSettings={openSettings} onNewBacklog={() => openDialog({ type: "backlog" })}
       onNewTask={() => createDraft()} onAction={action} onResult={showResult} onStop={requestStop} />
     <FormModal title={deleteRequest ? "删除 Backlog？" : operationView ? confirmation ? "确认操作" : "操作进度与结果" : formTitle} open={!!dialog || !!operationView}
-      size={confirmation || deleteRequest ? "confirmation" : "form"}
-      onRequestClose={() => dismissCurrent.current()} dismissOnBackdrop={!confirmation && !deleteRequest}>
+      size={confirmation || deleteRequest || (!operationView && dialog?.type === "delete") ? "confirmation" : "form"}
+      onRequestClose={() => dismissCurrent.current()} dismissOnBackdrop={!confirmation && !deleteRequest && dialog?.type !== "delete"}>
         {error && <View style={{ padding: 12 }}><Note danger>{error}</Note></View>}
         {dialog && <View style={{ flex: 1, minHeight: 0, display: operationView || deleteRequest ? "none" : "flex" }}>
           {dialog.type === "backlog" && <DraftForm {...formProps} type="backlog" item={dialog.item} id="" repos={[]} />}
@@ -150,6 +150,8 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
           {dialog.type === "done" && <DoneForm {...formProps} task={dialog.task} />}
           {dialog.type === "cancel" && <CancelForm {...formProps} task={dialog.task} />}
           {dialog.type === "reopen" && <ReopenForm {...formProps} task={dialog.task} />}
+          {dialog.type === "delete" && <DeleteTaskConfirmation task={dialog.task} busy={busy}
+            onExit={requestClose} onConfirm={() => submit({ kind: "delete", ...workspaceTarget(dialog.task) })} />}
         </View>}
         {deleteRequest && <DeleteBacklogConfirmation title={dialog?.type === "backlog" ? dialog.item?.title ?? "" : ""} busy={busy}
           onExit={() => setDeleteRequest(null)} onConfirm={() => { setDeleteRequest(null); submit(deleteRequest); }} />}
@@ -184,7 +186,7 @@ function ConfirmationView({ value, busy, onExit, onConfirm }: { value: Confirmat
   const title = result.state === "switches" ? "确认切换分支" : result.state === "preview" ? "确认覆盖 worktree" : "确认丢弃未提交改动";
   return <FormFrame fitContent footer={<>
     <Button label="退出操作" disabled={busy} onPress={onExit} />
-    <Button label={result.state === "switches" ? "确认切换并继续" : result.state === "preview" ? "确认覆盖并重开" : "确认丢弃并取消"}
+    <Button label={result.state === "switches" ? "确认切换并继续" : result.state === "preview" ? "确认覆盖并重开" : value.request.kind === "delete" ? "确认丢弃并删除" : "确认丢弃并取消"}
       primary={result.state === "switches"} danger={result.state !== "switches"} disabled={busy} onPress={onConfirm} />
   </>}>
     <Label bold variant="lg">{title}</Label>
@@ -213,5 +215,19 @@ function DeleteBacklogConfirmation({ title, busy, onExit, onConfirm }: {
   </>}>
     <Label bold>{title}</Label>
     <Note danger>删除后，这条已保存的 Backlog 无法恢复。</Note>
+  </FormFrame>;
+}
+
+function DeleteTaskConfirmation({ task, busy, onExit, onConfirm }: {
+  task: Task; busy: boolean; onExit: () => void; onConfirm: () => void;
+}) {
+  const first = useInitialFocus();
+  return <FormFrame fitContent footer={<>
+    <Button elementRef={first} label="取消删除" disabled={busy} onPress={onExit} />
+    <Button label="确认删除任务" icon="Trash2" danger disabled={busy} onPress={onConfirm} />
+  </>}>
+    <Label bold>{task.title}</Label>
+    <Note danger>删除后无法恢复或重开此任务。残留的 worktree 将被清理，并按现有规则移除对应 Paseo 关联；未提交改动需要另行确认。</Note>
+    <Label muted>源仓库、任务分支和持久化会话历史将保留。</Label>
   </FormFrame>;
 }

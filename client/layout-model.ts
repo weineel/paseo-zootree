@@ -96,7 +96,7 @@ export function confirmedRequest(confirmation: Confirmation): Action | null {
     }
     return { ...request, switches };
   }
-  if (result.state === "uncommitted" && request.kind === "cancel") return { ...request, changes: result.changes };
+  if (result.state === "uncommitted" && (request.kind === "cancel" || request.kind === "delete")) return { ...request, changes: result.changes };
   if (result.state === "preview" && request.kind === "reopen") return { ...request, preview: false };
   return null;
 }

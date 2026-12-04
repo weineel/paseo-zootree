@@ -10,7 +10,7 @@ import { State } from "../server/state.ts";
 import { Zootree } from "../server/zootree.ts";
 
 async function fixture(t: TestContext) {
-  const root = await mkdtemp("/tmp/paseo-zootree-start-");
+  const root = await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/paseo-zootree-start-`);
   t.after(() => rm(root, { recursive: true, force: true }));
   const task: Detail = {
     name: "calm-fox", created_at: "2026-12-03T00:00:00Z", status: "pending", workspace_dir: root,

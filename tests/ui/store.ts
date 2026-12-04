@@ -1,8 +1,13 @@
-import type { Action, Board, BoardOperation, Outcome } from "../../shared/rpc.ts";
+import type { Action, Board, BoardOperation, Outcome, RepoRequest } from "../../shared/rpc.ts";
 
 export type RpcDefinition = { name: string };
 export const navigations: string[] = [];
 export const actions: Action[] = [];
+export const repoFixture: { error: string | null; delay: number; requests: RepoRequest[]; pendingOperation: boolean } = {
+  error: null, delay: 0, requests: [], pendingOperation: false,
+};
+export const deleteFixture: { changes: { repo: string; fingerprint: string }[]; error: string | null } = { changes: [], error: null };
+let pendingRepo: Exclude<RepoRequest, { kind: "status" }> | undefined;
 export const branchFixture: Record<string, { branches: string[]; currentBranch: string | null; error: string | null; delay: number }> = {
   app: { branches: ["main", "develop", "feature/mobile"], currentBranch: "feature/mobile", error: null, delay: 0 },
   api: { branches: ["main", "develop", "feature/mobile"], currentBranch: "main", error: null, delay: 0 },
@@ -45,6 +50,23 @@ export function finishOperation(result: Outcome) {
 export async function rpc(name: string, raw: unknown): Promise<unknown> {
   const input = raw as Record<string, unknown>;
   if (name === "board.read") return structuredClone(board);
+  if (name === "repo.manage") {
+    const request = input as RepoRequest;
+    repoFixture.requests.push(structuredClone(request));
+    if (repoFixture.delay) await new Promise((resolve) => setTimeout(resolve, repoFixture.delay));
+    if (repoFixture.error) throw new Error(repoFixture.error);
+    if (request.kind !== "status") pendingRepo = request;
+    if (repoFixture.pendingOperation) return { operationId: "fixture-repo-operation" };
+    const original = pendingRepo;
+    pendingRepo = undefined;
+    if (original?.kind === "add") {
+      const name = original.name || original.path.split(/[\\/]/).filter(Boolean).at(-1) || "repo";
+      board.repos.push({ name, path: original.path, default_target_branch: null, blockedBy: [] });
+      return { repoName: name };
+    }
+    if (original?.kind === "remove") board.repos = board.repos.filter((repo) => repo.name !== original.name);
+    return {};
+  }
   if (name === "board.draft-id") {
     if (draftDelay) await new Promise((resolve) => setTimeout(resolve, draftDelay));
     return { id: crypto.randomUUID() };
@@ -67,6 +89,12 @@ export async function rpc(name: string, raw: unknown): Promise<unknown> {
     if (action.kind === "done" && (action.repos === undefined || action.repos.includes("app")) && !action.switches?.length) result = { state: "switches", switches: [{ repo: "app", current: "main", target: "develop", workspace_branch: "zootree/calm-forest" }] };
     if (action.kind === "open") result = { state: "ok", workspaceId: `workspace-${action.name}` };
     if (action.kind === "start") result = { state: "ok", workspaceId: `workspace-${action.name}`, agentId: `agent-${action.name}` };
+    if (action.kind === "delete") {
+      if (deleteFixture.error) result = { state: "error", message: deleteFixture.error };
+      else if (deleteFixture.changes.length && JSON.stringify(action.changes) !== JSON.stringify(deleteFixture.changes)) {
+        result = { state: "uncommitted", changes: structuredClone(deleteFixture.changes) };
+      } else if (!pending) board.workspaces = board.workspaces.filter((task) => task.name !== action.name);
+    }
     const job: BoardOperation = { id: input.id as string, input: action, ...(pending ? { operationId: "fixture-operation" } : { result }) };
     if (action.kind === "save-backlog" && !pending) {
       const old = board.backlog.find((item) => item.id === action.id);

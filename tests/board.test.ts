@@ -12,7 +12,7 @@ import { exec, OperationPending, Zootree, ZootreeError } from "../server/zootree
 const binary = process.env.ZOOTREE_TEST_BIN;
 
 test("Backlog creation times survive edits and service restarts", { skip: !binary }, async (t) => {
-  const root = await realpath(await mkdtemp("/tmp/zp-created-"));
+  const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-created-`));
   const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, PASEO_ZOOTREE_BIN: process.env.PASEO_ZOOTREE_BIN };
   process.env.HOME = root;
   process.env.XDG_CONFIG_HOME = join(root, ".config");
@@ -42,7 +42,7 @@ test("Backlog creation times survive edits and service restarts", { skip: !binar
 });
 
 test("an unnamed creation resumes a known operation and never resends an uncertain request", async (t) => {
-  const root = await mkdtemp("/tmp/zp-create-");
+  const root = await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-create-`);
   t.after(() => rm(root, { recursive: true, force: true }));
   const state = new State(join(root, "board.json"));
   const paseo = {} as PluginHandlerContext["paseo"];
@@ -109,7 +109,7 @@ test("an unnamed creation resumes a known operation and never resends an uncerta
 });
 
 test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, async (t) => {
-  const root = await realpath(await mkdtemp("/tmp/zp-test-"));
+  const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-test-`));
   const previousHome = process.env.HOME;
   const previousBinary = process.env.PASEO_ZOOTREE_BIN;
   const previousPath = process.env.PATH;
@@ -386,7 +386,7 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
 });
 
 test("a busy Workspace exposes the existing Operation instead of a terminal error", { skip: !binary }, async (t) => {
-  const root = await realpath(await mkdtemp("/tmp/zp-busy-"));
+  const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-busy-`));
   const previousEnv = { HOME: process.env.HOME, PASEO_ZOOTREE_BIN: process.env.PASEO_ZOOTREE_BIN };
   process.env.HOME = root;
   process.env.PASEO_ZOOTREE_BIN = binary;

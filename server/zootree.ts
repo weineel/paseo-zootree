@@ -16,7 +16,7 @@ const operationError = z.object({
   repos: z.array(z.string()).optional(), changes: z.array(cancelChange).optional(), operation_id: z.string().optional(),
 });
 const operation = z.object({
-  id: z.string(), workspace: z.string(), status: z.enum(["running", "succeeded", "failed", "canceled"]),
+  id: z.string(), kind: z.string().optional(), result: z.unknown().optional(), workspace: z.string(), status: z.enum(["running", "succeeded", "failed", "canceled"]),
   error: operationError.nullable(), output: z.array(z.string()),
   canceled: z.object({ detail: z.string(), notes: z.array(z.string()) }).nullable(),
 });
@@ -103,7 +103,7 @@ export class Zootree {
     return (await this.connect()).capabilities.includes(capability);
   }
 
-  async mutate(path: string, body: object, accepted?: (id: string) => void, dispatching?: () => void): Promise<Operation> {
+  async mutate(path: string, body: object, accepted?: (id: string) => void, dispatching?: () => void, method: "POST" | "DELETE" = "POST"): Promise<Operation> {
     const endpoint = await this.connect();
     const env = Object.fromEntries(forwardedEnv.flatMap((key) => {
       const value = process.env[key];
@@ -112,7 +112,7 @@ export class Zootree {
     let current: Operation;
     dispatching?.();
     try {
-      current = operation.parse(await this.send(endpoint, path, { ...body, env }));
+      current = operation.parse(await this.send(endpoint, path, { ...body, env }, method));
     } catch (error) {
       if (error instanceof ZootreeError) throw error;
       throw new Error(`无法确认 Zootree 是否收到操作。请刷新看板并核对状态再操作。 ${message(error)}`);
@@ -193,13 +193,13 @@ export class Zootree {
     return probe();
   }
 
-  private send(endpoint: Endpoint, path: string, body?: object): Promise<unknown> {
+  private send(endpoint: Endpoint, path: string, body?: object, method?: "POST" | "DELETE"): Promise<unknown> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const address = process.platform === "win32" ? new URL(`http://${endpoint.endpoint}`) : null;
     return new Promise((resolve, reject) => {
       const req = request({
         ...(address ? { hostname: address.hostname, port: address.port } : { socketPath: endpoint.endpoint }),
-        path, method: payload === undefined ? "GET" : "POST",
+        path, method: method ?? (payload === undefined ? "GET" : "POST"),
         headers: {
           Authorization: `Bearer ${endpoint.token}`, "X-Zootree-Protocol-Version": "1",
           ...(payload === undefined ? {} : {

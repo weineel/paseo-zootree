@@ -57,6 +57,7 @@ export const action = z.discriminatedUnion("kind", [
   workspaceAction.extend({
     kind: z.literal("cancel"), clean: z.boolean(), changes: z.array(cancelChange).optional(),
   }),
+  workspaceAction.extend({ kind: z.literal("delete"), changes: z.array(cancelChange).optional() }),
   workspaceAction.extend({
     kind: z.literal("reopen"), from: z.array(z.string()).optional(),
     overwrite: z.array(name).optional(), preview: z.boolean().optional(),
@@ -82,9 +83,20 @@ export type BoardOperation = z.infer<typeof boardOperation>;
 
 export const boardRpc = defineRpc({
   name: "board.read", input: z.object({}),
-  output: z.object({ diagnostics, backlog: z.array(backlogItem), workspaces: z.array(card), repos: z.array(repo),
+  output: z.object({ diagnostics, backlog: z.array(backlogItem), workspaces: z.array(card),
+    repos: z.array(repo.extend({ blockedBy: z.array(z.string()).optional() })),
     reposError: z.string().nullable(), operations: z.array(boardOperation) }),
 });
+export const repoManageRpc = defineRpc({
+  name: "repo.manage",
+  input: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("add"), path: z.string().trim().min(1), name: name.optional() }),
+    z.object({ kind: z.literal("remove"), name }),
+    z.object({ kind: z.literal("status"), operationId: z.string().min(1) }),
+  ]),
+  output: z.object({ operationId: z.string().optional(), repoName: z.string().optional(), error: z.string().optional() }),
+});
+export type RepoRequest = z.infer<typeof repoManageRpc.input>;
 export const branchesRpc = defineRpc({
   name: "board.branches", input: z.object({ name }),
   output: z.object({ branches: z.array(z.string()), currentBranch: z.string().nullable(), error: z.string().nullable() }),

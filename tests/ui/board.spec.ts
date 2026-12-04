@@ -10,6 +10,28 @@ test("five lanes keep previously reviewed tasks in progress", async ({ page }) =
   await expect(page.getByRole("button", { name: "标记评审", exact: true })).toHaveCount(0);
 });
 
+test("creation buttons sit in their lanes and restore focus after closing", async ({ page }) => {
+  await page.goto("/");
+  const backlog = page.getByTestId("zootree-column-backlog").getByRole("button", { name: "新建 Backlog", exact: true });
+  const todo = page.getByTestId("zootree-column-pending").getByRole("button", { name: "新建 TODO", exact: true });
+  await expect(backlog).toBeVisible(); await expect(todo).toBeVisible();
+  expect(await page.getByRole("button", { name: "新建 Backlog", exact: true }).count()).toBe(1);
+  expect(await page.getByRole("button", { name: "新建 TODO", exact: true }).count()).toBe(1);
+  const lane = await page.getByTestId("zootree-column-backlog").boundingBox(), plus = await backlog.boundingBox();
+  expect(plus!.x).toBeGreaterThan(lane!.x + lane!.width / 2);
+  expect(plus!.y).toBeLessThan(lane!.y + 20);
+  await backlog.click(); await page.keyboard.press("Escape");
+  await expect(backlog).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(backlog).toBeVisible();
+  await expect(page.getByRole("button", { name: "新建 TODO", exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: "TODO 1", exact: true }).click();
+  await expect(page.getByRole("button", { name: "新建 TODO", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "新建 Backlog", exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Cancel 1", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^新建 / })).toHaveCount(0);
+});
+
 test("each lane shows newest tasks first and editing preserves creation order", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => {

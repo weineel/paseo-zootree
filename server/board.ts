@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { agentConfig, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type Detail, type Outcome, type Workspace } from "../shared/rpc.ts";
+import { agentConfig, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type Detail, type Outcome, type RepoRequest, type Workspace } from "../shared/rpc.ts";
 import { State, type TaskState, type TrackedOperation } from "./state.ts";
 import { exec, message, OperationPending, Zootree, ZootreeError, type Operation } from "./zootree.ts";
 import { removePaseoProject } from "./paseo-projects.ts";
@@ -78,6 +78,9 @@ export class BoardService {
       if (repos.status === "fulfilled") fallback.repos = repos.value;
       else fallback.reposError = message(repos.reason);
       if (tasks.status === "rejected") throw tasks.reason;
+      fallback.repos = await Promise.all(fallback.repos.map(async (repo) => ({ ...repo,
+        blockedBy: await this.repoBlockers(repo.name, tasks.value).catch((error) => [`无法核对任务目录：${message(error)}`]),
+      })));
       fallback.workspaces = await Promise.all(tasks.value.map(async (task) => {
         const info = stateFor(task, saved.tasks[task.name]);
         const needsArchive = archived(task) && (info.workspaceId || info.projectId) && !info.paseoCleanupComplete
@@ -147,7 +150,17 @@ export class BoardService {
     void (async () => {
       try {
         let result: Outcome;
-        if (record.operationId && record.input.kind === "create" && !record.observing) {
+        if (record.input.kind === "delete" && !record.observing) {
+          if (this.busy.has(record.input.name)) return;
+          this.busy.add(record.input.name);
+          try {
+            result = await this.deleteTask(record.input, paseo, (id) => {
+              record.operationId = id;
+              save({ operationId: id });
+            }, record.operationId);
+          } catch (error) { result = outcomeFor(error); }
+          finally { this.busy.delete(record.input.name); }
+        } else if (record.operationId && record.input.kind === "create" && !record.observing) {
           result = await this.create(record.input, undefined, record.operationId);
         } else if (record.operationId) {
           const operation = await this.zootree.wait(record.operationId);
@@ -164,7 +177,7 @@ export class BoardService {
           });
         }
         if (result.state === "running") {
-          save({ operationId: result.operationId, observing: !record.operationId || record.observing });
+          save({ operationId: result.operationId, observing: result.operationId !== record.operationId || record.observing });
         } else {
           save({ result });
         }
@@ -201,6 +214,50 @@ export class BoardService {
     return { branches, currentBranch: branches.includes(currentBranch) ? currentBranch : null };
   }
 
+  private async repoBlockers(name: string, tasks: Workspace[]) {
+    const blockers: string[] = [];
+    for (const task of tasks) {
+      if (!task.repos.some((repo) => repo.name === name)) continue;
+      const retained = !archived(task) || await lstat(join(task.workspace_dir, name)).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      });
+      if (retained) blockers.push(`${task.title}（${task.name}）`);
+    }
+    return blockers;
+  }
+
+  async manageRepo(input: RepoRequest): Promise<{ operationId?: string; repoName?: string; error?: string }> {
+    try {
+      let operation: Operation;
+      if (input.kind === "status") {
+        operation = await this.zootree.wait(input.operationId);
+      } else if (input.kind === "add") {
+        const expanded = input.path === "~" ? homedir() : /^~[\\/]/.test(input.path) ? join(homedir(), input.path.slice(2)) : input.path;
+        if (!isAbsolute(expanded)) throw new Error("请填写 daemon 主机上的绝对路径，或以 ~/ 开头的路径。");
+        const path = await realpath(expanded).catch(() => { throw new Error("Git 仓库路径不存在或无法访问。"); });
+        if (!(await stat(path)).isDirectory()) throw new Error("Git 仓库路径必须是目录。");
+        const result = await exec("git", ["rev-parse", "--is-inside-work-tree"], { cwd: path, timeout: 8000 })
+          .catch(() => { throw new Error("该目录不是有效的 Git 工作目录。"); });
+        if (result.stdout.trim() !== "true") throw new Error("请选择 Git 工作目录。");
+        const existing = (await this.zootree.repos()).find((repo) => sameDirectory(repo.path, path));
+        if (existing) throw new Error(`该路径已登记为 ${existing.name}。`);
+        operation = await this.zootree.mutate("/repos", { path, name: input.name });
+      } else {
+        const blockers = await this.repoBlockers(input.name, await this.zootree.list());
+        if (blockers.length) throw new Error(`仓库仍被以下任务占用：${blockers.join("、")}。请先结束任务并清理 worktree。`);
+        operation = await this.zootree.mutate(`/repos/${encodeURIComponent(input.name)}`, {}, undefined, undefined, "DELETE");
+      }
+      const result = operation.result;
+      const repoName = result && typeof result === "object" && "name" in result && typeof result.name === "string" ? result.name : undefined;
+      return { repoName };
+    } catch (error) {
+      if (error instanceof OperationPending) return { operationId: error.id };
+      if (error instanceof ZootreeError && error.operation) return { error: error.message };
+      throw error;
+    }
+  }
+
   async act(input: Action, paseo: Paseo, accepted?: Track): Promise<Outcome> {
     const key = actionKey(input) ?? randomUUID();
     if (this.busy.has(key)) return { state: "error", message: "此任务已有操作正在进行，请刷新后重试。" };
@@ -232,6 +289,7 @@ export class BoardService {
       return { state: "ok" };
     }
     if (input.kind === "create") return this.create(input, accepted);
+    if (input.kind === "delete") return this.deleteTask(input, paseo, accepted);
 
     const task = await this.zootree.info(input.name);
     if (task.created_at !== input.createdAt) throw new Error("任务已变更，请刷新看板。");
@@ -304,6 +362,49 @@ export class BoardService {
         });
         return this.complete(input, result, paseo);
     }
+  }
+
+  private async deleteTask(input: Extract<Action, { kind: "delete" }>, paseo: Paseo, accepted?: Track, trackedId?: string): Promise<Outcome> {
+    const clear = () => this.state.update((state) => {
+      if (state.tasks[input.name]?.createdAt === input.createdAt) delete state.tasks[input.name];
+    });
+    let cleaned = false;
+    if (trackedId) {
+      const operation = await this.zootree.wait(trackedId);
+      if (operation.kind === "prune") { clear(); return { state: "ok" }; }
+      cleaned = operation.kind === "cleanup";
+    }
+    let task: Detail;
+    try {
+      task = await this.zootree.info(input.name);
+    } catch (error) {
+      const saved = this.state.read().tasks[input.name];
+      if (error instanceof ZootreeError && error.detail.code === "not_found" && saved?.createdAt === input.createdAt
+          && saved.deleteRequested && (saved.paseoCleanupComplete || (!saved.projectId && !saved.workspaceId))) {
+        clear(); return { state: "ok" };
+      }
+      throw error;
+    }
+    if (task.created_at !== input.createdAt) throw new Error("任务已变更，请刷新看板。");
+    if (task.status !== "canceled") throw new Error("只有已取消的任务可以删除。");
+    this.save(task, { deleteRequested: true });
+    const saved = stateFor(task, this.state.read().tasks[task.name]);
+    if (!cleaned && !(saved.deleteWorktreesCleaned && !(await directoryExists(task.workspace_dir)))) {
+      if (!(await this.zootree.supports("archived_workspace_cleanup"))) {
+        throw new Error("当前 Zootree 不支持安全清理已取消任务及 Git worktree 登记，请升级 Zootree 后重试。");
+      }
+      await this.zootree.mutate(`/workspaces/${task.name}/cleanup`, {
+        expected_created_at: input.createdAt, confirmed_changes: input.changes ?? [],
+      }, accepted);
+    }
+    this.save(task, { deleteWorktreesCleaned: true });
+    const result = await this.finish(task, paseo);
+    const current = await this.zootree.info(task.name);
+    if (current.created_at !== input.createdAt || current.status !== "canceled") throw new Error("任务已变更，请刷新看板。");
+    if (await directoryExists(current.workspace_dir)) throw new Error("任务目录仍存在，未删除任务记录。请先核对清理结果。");
+    await this.zootree.mutate(`/workspaces/${task.name}`, { expected_created_at: input.createdAt }, accepted, undefined, "DELETE");
+    clear();
+    return result;
   }
 
   private async create(input: CreateAction, accepted?: Track, trackedId?: string): Promise<Outcome> {
@@ -410,6 +511,7 @@ export class BoardService {
     this.save(task, {
       workspaceId: ref.id, projectId: ref.projectId ?? undefined, workspacePath, workspaceSourcePath: resolve(task.workspace_dir),
       workspaceTitlePending: titlePending || undefined, archivedInPaseo: undefined, paseoCleanupComplete: undefined,
+      deleteRequested: undefined, deleteWorktreesCleaned: undefined,
       ...(saved.workspaceId === ref.id ? {} : { agentId: undefined }),
     });
     if (titlePending) {

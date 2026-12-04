@@ -28,6 +28,7 @@ export function TaskMenu({ card, point, busy, onClose, onSelect, onAction }: {
     if (task.status === "in_progress") add("done", "完成", "CircleCheck");
     if (task.status === "done" || task.status === "canceled") add("reopen", "重开", "RotateCcw");
     else add("cancel", "取消任务", "CircleSlash", true);
+    if (task.status === "canceled") add("delete", "删除任务", "Trash2", true);
   }
   useEffect(() => { const timer = setTimeout(() => focusView(refs.current.get(0)), 0); return () => clearTimeout(timer); }, []);
   useBoardKeys(root, (event) => {

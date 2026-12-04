@@ -10,7 +10,7 @@ import { exec } from "../server/zootree.ts";
 const binary = process.env.ZOOTREE_TEST_BIN;
 
 test("repository branch choices report the current branch and distinguish detached HEAD", { skip: !binary }, async (t) => {
-  const root = await realpath(await mkdtemp("/tmp/paseo-zootree-branches-"));
+  const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-br-`));
   const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, PASEO_ZOOTREE_BIN: process.env.PASEO_ZOOTREE_BIN };
   process.env.HOME = root;
   process.env.XDG_CONFIG_HOME = join(root, ".config");

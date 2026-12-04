@@ -9,7 +9,7 @@ import { State } from "../server/state.ts";
 import { Zootree } from "../server/zootree.ts";
 
 async function fixture(t: TestContext, options: { keep?: boolean; shared?: boolean; oldArchive?: boolean } = {}) {
-  const root = await mkdtemp("/tmp/paseo-zootree-cleanup-");
+  const root = await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/paseo-zootree-cleanup-`);
   t.after(() => rm(root, { recursive: true, force: true }));
   const task: Workspace = { name: "calm-fox", title: "Task", status: "done", branch: "zootree/calm-fox", repos: [],
     created_at: "2026-12-03T00:00:00Z", workspace_dir: join(root, "task") };

@@ -47,7 +47,7 @@ paseo plugin ls paseo-zootree
 
 ## 看板
 
-1. 用 `zootree repo add /absolute/path/to/repo --name repo --default-target-branch main` 在 daemon 主机登记仓库。新建 TODO 时只需勾选仓库，插件默认预选源仓库当前本地分支，也可手动改选；detached HEAD 时须手动选择，读取失败可重试。创建时保存目标分支名，启动按该分支最新提交创建 worktree；启动前发现目标分支已删除时会阻止启动，提示恢复分支或重新创建 TODO。Zootree 为新任务分配与 CLI 相同的双词工作区名，例如 `tall-dawn`。Backlog 草稿可编辑、删除或转为 TODO。
+1. 在 **插件设置 → 仓库管理** 添加 daemon 主机上的 Git 仓库路径，名称可自动生成或修改；也可使用 `zootree repo add /absolute/path/to/repo --name repo --default-target-branch main`。Backlog 和 TODO 泳道标题右侧的 `+` 用于创建对应任务。新建 TODO 时可搜索仓库名或路径，勾选后默认预选源仓库当前本地分支，也可搜索并改选本地目标分支，筛选不会清空已有选择；detached HEAD 时须手动选择，读取失败可重试。创建时保存目标分支名，启动按该分支最新提交创建 worktree；启动前发现目标分支已删除时会阻止启动，提示恢复分支或重新创建 TODO。Zootree 为新任务分配与 CLI 相同的双词工作区名，例如 `tall-dawn`。Backlog 草稿可编辑、删除或转为 TODO。
 2. 从 TODO 启动，选择当前主机可用的 Paseo provider 或已保存的 Agent profile。直接选择 provider 时使用默认模型，若模型列表未标记默认值，则使用首个模型；选择 profile 时应用其模型、模式、思考级别和 provider 选项，配置包含 system prompt 时也会传给新会话。启动 prompt 默认预填任务标题和完整描述，可编辑或恢复任务内容，作为首条用户消息发送。提交后保存配置和 prompt，启动失败重试沿用本次提交内容。插件将 Zootree 任务标题用作首次关联的 Paseo 工作区标题，并保留 Paseo 中已有的自定义标题。卡片主操作按状态显示；点按查看详情，更多菜单保留其他操作。评审列及其操作入口已移除，旧评审任务仍归入 In Progress，不影响任务与会话历史。
 3. 完成时可选择要合并的仓库，默认全选；支持 Zootree 的 squash、rebase、merge，以及推送、清理和强制选项。全部不选时可“仅完成任务”，不合并或推送代码。清理仍作用于全部仓库的 worktree，包括未选仓库；不勾选清理则全部保留。Zootree 要求切换注册仓库的分支时，界面列出各仓库、当前分支、目标分支和待合入的任务分支。取消时如需丢弃未提交改动，界面再次确认。
 4. 保留 worktree 时保留 Paseo 项目与工作区。完成或取消并清理目录后，插件移除根目录对应任务目录的 Paseo 项目；归在源仓库等共享项目下的任务仅归档其工作区，保留其他内容。普通用户会话归档保留历史。项目移除使用宿主注入的 `PASEO_HOME` 和 `PASEO_CLI`（未指定时查找 PATH 中的 `paseo`），CLI 须支持 `project delete --home --json`，已验证 0.18.2；不自动启动其他实例。重开会先经 Zootree 恢复目录，然后打开或复用工作区，用户可自行开始新会话。遇到无法恢复的任务分支或占用路径时，重开表单提供 Zootree 的来源和覆盖选项。
@@ -57,14 +57,17 @@ paseo plugin ls paseo-zootree
 
 工具栏的“操作记录”历史图标用于回看进度、结果和待确认操作，默认收起以保留任务浏览空间。入口显示进行中数量及待确认/新失败提示；打开后优先展示处理中和待确认记录。
 6. 使用支持 `scoped_cancel_confirmation` 的 Zootree 构建时，可以逐仓确认并清理未提交改动。旧版本仍可取消干净的 worktree，也可以选择保留有改动的 worktree。
+7. 已取消任务的详情和更多菜单提供“删除任务”。需要支持 `archived_workspace_cleanup` 的配套 Zootree 构建：先清理残留 worktree 与 Git 登记，再处理 Paseo 关联，最后永久删除任务记录。未提交改动另行确认；源仓库、任务分支和持久化会话历史保留。失败可重试，成功删除后无法重开任务。
+
+仓库管理中的删除只移除登记，保留源目录、分支和历史任务。有 TODO、进行中任务或保留 worktree 的历史任务引用时会阻止移除并列出占用任务；其余历史任务重开前需要重新登记对应仓库。仓库添加和移除支持进度跟踪，离开再返回设置会继续查询本次操作。
 
 ## 路径诊断和技能
 
 启动时报任务分支已存在时，先核对历史分支与 worktree，不要删除或强制复用旧分支。已确认的原因、安全恢复步骤及 Zootree 上游修复建议见 [分支重名修复说明](docs/zootree-branch-collision-fix.md)。
 
-在 **插件设置 → Zootree 连接** 查看可执行路径、版本和配置文件。插件从 daemon 的 `PATH` 查找 Zootree，也支持在启动 daemon 时用 `PASEO_ZOOTREE_BIN` 指定绝对路径。修改环境后重启 daemon。插件读取该用户现有的 `~/.config/zootree` 数据，并在需要时启动已安装的 Zootree daemon。Zootree 0.2.3 在重开保留的 worktree 时按路径文本比对 Git 记录。配置 `workspace_root` 时使用 `realpath` 得到的规范路径，例如 macOS 上使用 `/private/tmp/…`。
+在 **插件设置 → 连接状态** 查看可执行路径、版本和配置文件。插件从 daemon 的 `PATH` 查找 Zootree，也支持在启动 daemon 时用 `PASEO_ZOOTREE_BIN` 指定绝对路径。修改环境后重启 daemon。插件读取该用户现有的 `~/.config/zootree` 数据，并在需要时启动已安装的 Zootree daemon。Zootree 0.2.3 在重开保留的 worktree 时按路径文本比对 Git 记录。配置 `workspace_root` 时使用 `realpath` 得到的规范路径，例如 macOS 上使用 `/private/tmp/…`。
 
-在 **插件设置 → 安装 Zootree 使用技能** 中分别选择 Codex 或 Claude Code。Codex 使用 `${CODEX_HOME:-~/.codex}/skills`，Claude Code 使用 `${CLAUDE_CONFIG_DIR:-~/.claude}/skills`，以 daemon 进程的环境为准。如果某个自定义 Paseo provider 单独覆盖了运行目录，需要让该 provider 与 daemon 的技能目录对应。安装复制 [Zootree v0.2.3 的官方技能目录](https://github.com/weineel/zootree/tree/v0.2.3/skills/zootree-usage)，已有的同名自定义文件会保留。安装成功后，在新会话的技能或命令列表搜索 `zootree-usage`。
+在 **插件设置 → Agent 技能** 中分别选择 Codex 或 Claude Code。Codex 使用 `${CODEX_HOME:-~/.codex}/skills`，Claude Code 使用 `${CLAUDE_CONFIG_DIR:-~/.claude}/skills`，以 daemon 进程的环境为准。如果某个自定义 Paseo provider 单独覆盖了运行目录，需要让该 provider 与 daemon 的技能目录对应。安装复制 [Zootree v0.2.3 的官方技能目录](https://github.com/weineel/zootree/tree/v0.2.3/skills/zootree-usage)，已有的同名自定义文件会保留。安装成功后，在新会话的技能或命令列表搜索 `zootree-usage`。
 
 ## 开发验证
 

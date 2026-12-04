@@ -2,6 +2,21 @@
 
 实现规范见 [设计系统](design-system.md)，决策记录见 [对齐记录](ui-ux-alignment.md)。以下接缝沿公开入口观察行为，不检查组件内部状态。
 
+## 2026-12-04：泳道创建入口、仓库管理与取消任务删除
+
+按 [Q1–Q5 已确认决定](ui-and-repo-management.md)实现。Backlog/TODO 使用泳道标题右侧的 `+`，手机随当前泳道显示；仓库与分支选择更紧凑并支持搜索。设置增加仓库登记管理，任务占用时阻止移除。取消任务经过小确认、残留 Git worktree 清理、Paseo 收尾和最终记录删除，保留源仓库、任务分支与持久化会话历史。
+
+| 验证边界 | 本轮结果 |
+| --- | --- |
+| 类型与差异检查 | `npm run typecheck`、`git diff --cached --check` 通过 |
+| 真实组件 + SDK/RPC 替身 | 完整 Playwright **64 passed**；覆盖泳道入口与焦点、手机布局、仓库/分支搜索、筛选保留异步默认值、删除确认与改动确认、设置导航前后的操作恢复和重复提交保护 |
+| BoardService/RPC + 真实 Zootree/Git | 完整 Node **49 passed、1 skipped**；真实 Paseo daemon 集成未运行。新增删除恢复、操作观察、同名身份保护、目录缺失的 Git 登记清理和部分仓库清理后的占用判断 |
+| 配套 Zootree | 完整回归 **821 passed**，排除两个既有 TUI 长路径断言；fmt、标准 clippy 通过。含离线/daemon prune、dirty 保护、symlink 别名、身份与并发保护 |
+| 两轴代码审查 | Standards 初审 3 项、Spec 初审 2 项均已修复，增量复核均无剩余发现 |
+| 真实宿主与原生端 | 本轮未重跑真实 Paseo UI 或 iOS/Android 设备验收；未安装、重载或发布日常插件，删除能力要求配套支持 `archived_workspace_cleanup` 的 Zootree 构建 |
+
+完整测试边界、TUI 排除项和审查基线见 [需求与实现记录](ui-and-repo-management.md#最终验证与审查)。所有临时仓库与测试目录均位于当前工作区内。
+
 ## 2026-12-03：完成/取消任务后移除 Paseo 项目
 
 按 [P1–P5 已确认决定](task-paseo-removal.md)实现。清理 Zootree workspace 目录后移除同根 Paseo 项目，共享根仅归档本任务工作区；保留 worktree 则保留 Paseo 项目。历史已归档工作区留下的空项目按可靠映射补清理，关联不明确时跳过。

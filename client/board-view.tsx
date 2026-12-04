@@ -12,7 +12,7 @@ import { OperationRecords, OperationRecordsButton, useOperationAlerts } from "./
 import { focusView, useBoardKeys, useLayoutMotion } from "./web.ts";
 import type { ReactNode } from "react";
 
-export type CardAction = "create" | "edit" | "start" | "open" | "done" | "cancel" | "reopen" | "retry";
+export type CardAction = "create" | "edit" | "start" | "open" | "done" | "cancel" | "reopen" | "retry" | "delete";
 export type BoardViewProps = {
   host: { id: string; label: string }; board?: Board; loading: boolean; refreshing: boolean; busy: boolean; blocked: boolean;
   error: string | null; notice: string | null; restoreFocus: number;
@@ -31,7 +31,7 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, recordsOpe
   const [focus, setFocus] = useState(session.focus), [keyboard, setKeyboard] = useState(false), [preferredWidth, setPreferredWidth] = useState(session.detailWidth);
   const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const root = useRef<View>(null), cards = useRef(new Map<string, View>()), previousMode = useRef<DetailMode | null>(null);
-  const newBacklog = useRef<View>(null), newTask = useRef<View>(null), returnTo = useRef<View | null>(null);
+  const newBacklog = useRef<View>(null), newTask = useRef<View>(null), returnTo = useRef<string | null>(null);
   const recordsButton = useRef<View>(null), recordsScroll = useRef(0);
   const alerts = useOperationAlerts(board?.operations, recordsOpen && !blocked);
   const tabs = useRef<NativeScrollView>(null), horizontal = useRef<NativeScrollView>(null), pager = useRef<NativeScrollView>(null);
@@ -61,7 +61,7 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, recordsOpe
   };
   const performAction = (card: Card, kind: CardAction) => {
     setMenu(null);
-    returnTo.current = cards.current.get(card.key) ?? null;
+    returnTo.current = card.key;
     if (ui.compact) { session.detailsOpen = false; setOpen(false); }
     onAction(card, kind);
   };
@@ -97,7 +97,12 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, recordsOpe
     }
     return false;
   });
-  useEffect(() => { if (restoreFocus && !recordsOpen) setTimeout(() => focusView(returnTo.current ?? cards.current.get(session.focus ?? "") ?? root.current), 0); }, [restoreFocus]);
+  useEffect(() => {
+    if (restoreFocus && !recordsOpen) setTimeout(() => {
+      const target = returnTo.current === "new-backlog" ? newBacklog.current : returnTo.current === "new-todo" ? newTask.current : cards.current.get(returnTo.current ?? "");
+      focusView(target ?? cards.current.get(session.focus ?? "") ?? root.current);
+    }, 0);
+  }, [restoreFocus]);
   useEffect(() => {
     if (board && selected && !selectedCard) { session.selected = null; session.detailsOpen = false; setSelected(null); setOpen(false); }
   }, [board]);
@@ -136,6 +141,10 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, recordsOpe
     root.current?.measureInWindow(show);
   };
   const menuCard = allCards.find((card) => card.key === menu?.key);
+  const creationControl = (lane: LaneId) => lane === "backlog" ? <Button elementRef={newBacklog} label="新建 Backlog" icon="Plus" iconOnly kind="plain"
+    onPress={() => { returnTo.current = "new-backlog"; choose("backlog", false); onNewBacklog(); }} />
+    : lane === "pending" ? <Button elementRef={newTask} label="新建 TODO" icon="Plus" iconOnly kind="plain" disabled={busy || !board || !!board.diagnostics.error}
+      onPress={() => { returnTo.current = "new-todo"; choose("pending", false); onNewTask(); }} /> : undefined;
   const renderCard = (card: Card) => <TaskCard key={card.key} card={card} current={selected === card.key && open} highlighted={menu?.key === card.key} keyboardFocus={keyboard && focus === card.key}
     busy={busy || (card.kind === "task" && !!board?.operations.some((job) => !job.result && "name" in job.input && job.input.name === card.task.name))}
     onSelect={() => selectCard(card)} onAction={(kind) => performAction(card, kind)} onMenu={(point) => openMenu(card, point)}
@@ -154,10 +163,6 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, recordsOpe
           onRecordsOpenChange(true);
         }} />
         <Button label="插件设置" icon="Settings" iconOnly kind="plain" onPress={onSettings} />
-        <Button elementRef={newBacklog} label="新建 Backlog" icon="Inbox" iconOnly={width < 800}
-          onPress={() => { returnTo.current = newBacklog.current; onNewBacklog(); }} />
-        <Button elementRef={newTask} label="新建 TODO" icon="Plus" primary iconOnly={ui.compact} disabled={busy || !board || !!board.diagnostics.error}
-          onPress={() => { returnTo.current = newTask.current; onNewTask(); }} />
       </Row>
     </Row>
     {(error || notice || board?.diagnostics.error) && <View style={{ paddingHorizontal: ui.compact ? 12 : 0, paddingBottom: 8, gap: 6 }}>
@@ -180,19 +185,19 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, recordsOpe
     <View style={{ flex: 1, minHeight: 0, flexDirection: "row", position: "relative" }} onLayout={(event) => setArea(event.nativeEvent.layout.height)}>
     {ui.compact ? ui.platform === "web" ? <Animated.View {...swipe.panHandlers} testID="zootree-mobile-lane" style={{ flex: 1, minHeight: 0,
       opacity: laneAnimation, transform: ui.reducedMotion ? [] : [{ translateX: laneAnimation.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }] }}>
-      {columns.filter((lane) => lane.id === active).map((lane) => <LaneColumn key={lane.id} lane={lane} session={session} renderCard={renderCard} onBlank={closeDetails} onScroll={capturePositions} />)}
+      {columns.filter((lane) => lane.id === active).map((lane) => <LaneColumn key={lane.id} lane={lane} creationControl={creationControl(lane.id)} session={session} renderCard={renderCard} onBlank={closeDetails} onScroll={capturePositions} />)}
     </Animated.View> : <ScrollView ref={pager} horizontal pagingEnabled directionalLockEnabled nestedScrollEnabled bounces={false}
       scrollEnabled={!menu && !blocked && !recordsOpen} showsHorizontalScrollIndicator={false} style={{ flex: 1 }}
       onContentSizeChange={() => pager.current?.scrollTo({ x: columns.findIndex((lane) => lane.id === active) * width, animated: false })}
       onMomentumScrollEnd={(event) => { const lane = columns[Math.round(event.nativeEvent.contentOffset.x / width)]; if (lane) choose(lane.id, false); }}>
       {columns.map((lane) => <View key={lane.id} style={{ width, height: "100%" }} accessibilityElementsHidden={lane.id !== active}
         importantForAccessibility={lane.id === active ? "auto" : "no-hide-descendants"}>
-        <LaneColumn lane={lane} session={session} renderCard={renderCard} onBlank={closeDetails} onScroll={capturePositions} />
+        <LaneColumn lane={lane} creationControl={creationControl(lane.id)} session={session} renderCard={renderCard} onBlank={closeDetails} onScroll={capturePositions} />
       </View>)}
     </ScrollView> : <ScrollView ref={horizontal} horizontal style={{ flex: 1 }} contentContainerStyle={{ gap: tokens.lane.gap }}
       onContentSizeChange={() => horizontal.current?.scrollTo({ x: session.horizontal, animated: false })}
       onScroll={(event) => { session.horizontal = event.nativeEvent.contentOffset.x; ui.hideHint(); capturePositions(); }} scrollEventThrottle={100}>
-      {columns.map((lane) => <LaneColumn key={lane.id} lane={lane} width={columnWidth} session={session} renderCard={renderCard} onBlank={closeDetails} onScroll={capturePositions} />)}
+      {columns.map((lane) => <LaneColumn key={lane.id} lane={lane} creationControl={creationControl(lane.id)} width={columnWidth} session={session} renderCard={renderCard} onBlank={closeDetails} onScroll={capturePositions} />)}
     </ScrollView>}
     {selectedCard && <DetailPanel card={selectedCard} open={open && !(ui.compact && recordsOpen)} mode={mode} width={panelWidth} area={area} session={session} busy={busy}
       onClose={closeDetails} onResize={(value) => { session.detailWidth = value; setPreferredWidth(value); }} onAction={performAction}
@@ -206,12 +211,15 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, recordsOpe
   </View>;
 }
 
-function LaneColumn({ lane, width, session, renderCard, onBlank, onScroll }: { lane: Lane; width?: number; session: ReturnType<typeof boardSession>; renderCard: (card: Card) => ReactNode; onBlank: () => void; onScroll: () => void }) {
+function LaneColumn({ lane, width, creationControl, session, renderCard, onBlank, onScroll }: { lane: Lane; width?: number; creationControl?: ReactNode; session: ReturnType<typeof boardSession>; renderCard: (card: Card) => ReactNode; onBlank: () => void; onScroll: () => void }) {
   const look = usePalette(), ui = useUi();
   const scroller = useRef<NativeScrollView>(null), restored = useRef(false);
   return <View testID={`zootree-column-${lane.id}`} style={{ width, flex: width ? undefined : 1, minHeight: 0, flexShrink: 0,
     backgroundColor: look.lane, borderRadius: ui.compact ? 0 : tokens.radius.lane }}>
-    {!ui.compact && <Row style={{ padding: 12 }}><Glyph name={lane.icon} color={look.stage[lane.id]} /><Label bold>{lane.title}</Label><Label muted variant="small">{lane.cards.length}</Label></Row>}
+    <Row style={{ paddingHorizontal: tokens.space.md, paddingVertical: tokens.space.sm, flexWrap: "nowrap" }}>
+      <Glyph name={lane.icon} color={look.stage[lane.id]} /><Label bold>{lane.title}</Label><Label muted variant="small">{lane.cards.length}</Label>
+      <View style={{ flex: 1 }} />{creationControl}
+    </Row>
     <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ padding: ui.compact ? tokens.lane.inset : tokens.space.sm, gap: tokens.lane.cardGap, flexGrow: 1 }}
       onContentSizeChange={() => { if (!restored.current) { scroller.current?.scrollTo({ y: session.scroll[lane.id] ?? 0, animated: false }); restored.current = true; } }}
       onScroll={(event) => { session.scroll[lane.id] = event.nativeEvent.contentOffset.y; ui.hideHint(); onScroll(); }} scrollEventThrottle={100}>

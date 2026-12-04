@@ -25,7 +25,7 @@ test("project removal requires an explicit absolute daemon home", async (t) => {
 });
 
 test("CLI bridge binds the host home, strips competing credentials and verifies the response", { skip: process.platform === "win32" }, async (t) => {
-  const root = await realpath(await mkdtemp("/tmp/paseo-cli-bridge-"));
+  const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/paseo-cli-bridge-`));
   t.after(() => rm(root, { recursive: true, force: true }));
   const binary = join(root, "paseo-fixture");
   await writeFile(binary, `#!/usr/bin/env node
@@ -49,7 +49,7 @@ else {
 
 const cli = process.env.PASEO_TEST_CLI;
 test("real Paseo removal targets one isolated home and preserves the other home and directory", { skip: !cli, timeout: 90_000 }, async (t) => {
-  const root = await realpath(await mkdtemp("/tmp/paseo-project-integration-"));
+  const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/paseo-project-integration-`));
   const homes = [join(root, "a"), join(root, "b")], projectPath = join(root, "project");
   await mkdir(projectPath);
   const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("PASEO_")));

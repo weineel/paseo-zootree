@@ -11,7 +11,7 @@ import { exec } from "../server/zootree.ts";
 const binary = process.env.ZOOTREE_TEST_BIN;
 
 test("real completion scopes merge and push while preserving whole-task cleanup and archive retry", { skip: !binary }, async (t) => {
-  const root = await realpath(await mkdtemp("/tmp/zp-done-repos-"));
+  const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-dr-`));
   const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, PASEO_ZOOTREE_BIN: process.env.PASEO_ZOOTREE_BIN };
   process.env.HOME = root;
   process.env.XDG_CONFIG_HOME = join(root, ".config");
