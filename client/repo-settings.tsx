@@ -1,11 +1,11 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsSection, TextInput } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
-import { View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { View, type TextInput as NativeTextInput, type TextStyle } from "react-native";
 import { repoManageRpc, type Board } from "../shared/rpc.ts";
 import { tokens } from "./design-system.ts";
-import { Button, Field, FormFrame, FormModal, Label, Note, Row, useColors, useModalDismiss } from "./ui.tsx";
+import { Button, Field, FormFrame, FormModal, Glyph, Label, Note, Row, useColors, useModalDismiss, useUi } from "./ui.tsx";
 
 type Request = { kind: "add"; path: string; name?: string } | { kind: "remove"; name: string };
 type Pending = { operationId?: string; request: Request };
@@ -22,6 +22,7 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
   refresh: () => Promise<unknown>;
 }) {
   const c = useColors();
+  const ui = useUi();
   const cache = useQueryClient();
   const manage = useRpc(repoManageRpc);
   const pendingKey = ["zootree", "repo-operation", hostId];
@@ -33,6 +34,9 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
+  const [search, setSearch] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchInput = useRef<NativeTextInput>(null);
   const feedback = useQuery<Feedback>({ queryKey: feedbackKey, queryFn: async () => ({}), enabled: false, initialData: {}, gcTime: Infinity });
   const { failure, notice } = feedback.data;
   const setFailure = (failure: string | null) => cache.setQueryData<Feedback>(feedbackKey, (previous) => ({ ...previous, failure }));
@@ -70,6 +74,8 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
   useModalDismiss(dialog !== null, () => setDialog(null));
   const busy = mutation.isPending || !!tracked;
   const repos = board?.repos ?? [];
+  const query = search.trim().toLowerCase();
+  const visibleRepos = query ? repos.filter((repo) => repo.name.toLowerCase().includes(query) || repo.path.toLowerCase().includes(query)) : repos;
   const listingError = error?.message ?? board?.reposError ?? board?.diagnostics.error;
   const nameError = name.trim() && !/^[a-zA-Z0-9_-]+$/.test(name.trim()) ? "名称只能包含英文字母、数字、连字符和下划线。" : undefined;
   const removal = typeof dialog === "object" && dialog !== null ? dialog : null;
@@ -82,6 +88,7 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
     mutation.mutate(request);
   };
   const pendingMessage = (tracked?.request ?? mutation.variables)?.kind === "remove" ? "正在移除仓库登记…" : "正在添加仓库…";
+  const toolbarHeight = ui.touch ? Math.round(tokens.control.touch * ui.scale) + 2 : 32;
   const operationState = <>
     {busy && <Label muted>{pendingMessage}</Label>}
     {tracked && tracking.error && <View style={{ gap: 8 }}>
@@ -92,36 +99,48 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
     {failure && <Note danger>{failure}</Note>}
   </>;
   return <SettingsSection title="仓库管理">
-    <View style={{ gap: tokens.space.md }}>
-      <Row style={{ justifyContent: "space-between" }}>
-        <Label muted variant="small">管理当前 daemon 主机上已登记的 Git 仓库。</Label>
-        <Button label="添加仓库" icon="Plus" primary disabled={busy} onPress={() => {
+    <View style={{ gap: tokens.space.sm }}>
+      <Row style={{ justifyContent: "space-between", flexWrap: "nowrap" }}>
+        <Row style={{ flex: 1, minWidth: 0, maxWidth: 360, minHeight: toolbarHeight, flexWrap: "nowrap", gap: tokens.space.xs,
+          paddingLeft: tokens.space.sm, paddingRight: tokens.space.xs, borderWidth: 1, borderRadius: tokens.radius.field,
+          borderColor: searchFocused ? c.accent : c.border, backgroundColor: c.surface0 }}>
+          <Glyph name="Search" muted />
+          <TextInput ref={searchInput} accessibilityLabel="搜索仓库" placeholder="搜索仓库名或路径" placeholderTextColor={c.foregroundMuted}
+            value={search} onChangeText={setSearch} autoCapitalize="none" autoCorrect={false} returnKeyType="search"
+            onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
+            style={{ flex: 1, minWidth: 0, alignSelf: "stretch", color: c.foreground, fontSize: Math.round(tokens.type.body[0] * ui.scale),
+              paddingHorizontal: tokens.space.xs, paddingVertical: 4, ...(ui.platform === "web" ? { outlineStyle: "none" } : {}) } as TextStyle} />
+          {!!search && <Button label="清空仓库搜索" icon="X" iconOnly kind="plain" small onPress={() => {
+            setSearch(""); searchInput.current?.focus();
+          }} />}
+        </Row>
+        <Button label="添加仓库" icon="Plus" primary style={{ minHeight: toolbarHeight }} disabled={busy} onPress={() => {
           setPath(""); setName(""); setNameEdited(false); setFailure(null); setNotice(null); mutation.reset(); setDialog("add");
         }} />
       </Row>
-      <SettingsCard>
-        <View style={{ gap: 0 }}>
-          {loading && <Label muted>正在读取仓库列表…</Label>}
-          {!loading && !listingError && repos.length === 0 && <View style={{ paddingVertical: 12, gap: 4 }}>
-            <Label bold>尚未登记仓库</Label><Label muted>添加 Git 仓库后，即可创建 TODO 任务。</Label>
-          </View>}
-          {repos.map((repo, index) => {
-            const occupied = repo.blockedBy ?? [];
-            return <View key={repo.name} testID={`zootree-repo-${repo.name}`} style={{ paddingVertical: 12, gap: 6,
-              borderTopWidth: index ? .5 : 0, borderColor: c.border }}>
-              <Row style={{ flexWrap: "nowrap", alignItems: "flex-start" }}>
-                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                  <Label bold>{repo.name}</Label><Label muted mono variant="small" selectable>{repo.path}</Label>
-                </View>
-                <Button label={`删除仓库 ${repo.name}`} icon="Trash2" iconOnly danger kind="plain" disabled={busy || occupied.length > 0}
-                  onPress={() => { setFailure(null); setNotice(null); mutation.reset(); setDialog({ name: repo.name }); }} />
-              </Row>
+      <SettingsCard testID="zootree-repository-settings-card">
+        {loading && <View style={{ padding: tokens.space.md }}><Label muted>正在读取仓库列表…</Label></View>}
+        {!loading && !listingError && repos.length === 0 && <View style={{ padding: tokens.space.md, gap: tokens.space.xs }}>
+          <Label bold>尚未登记仓库</Label><Label muted>添加 Git 仓库后，即可创建 TODO 任务。</Label>
+        </View>}
+        {repos.length > 0 && visibleRepos.length === 0 && <View style={{ padding: tokens.space.md }}>
+          <Label muted>没有匹配的仓库。</Label>
+        </View>}
+        {visibleRepos.map((repo) => {
+          const occupied = repo.blockedBy ?? [];
+          return <View key={repo.name} testID={`zootree-repo-${repo.name}`} style={{ flexDirection: "row", alignItems: "center",
+            paddingLeft: tokens.space.lg, paddingRight: tokens.space.sm, paddingVertical: 6, gap: tokens.space.sm }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Label bold>{repo.name}</Label>
+              <Label muted mono variant="small" selectable>{repo.path}</Label>
               {occupied.length > 0 && <Label muted variant="small">占用中：{occupied.join("、")}</Label>}
-            </View>;
-          })}
-          {listingError && <View style={{ gap: 8 }}><Label danger>读取仓库列表失败：{listingError}</Label>
-            <Row><Button label="重试读取仓库" disabled={refreshing} onPress={() => void refresh()} /></Row></View>}
-        </View>
+            </View>
+            <Button label={`删除仓库 ${repo.name}`} icon="Trash2" iconOnly danger kind="plain" disabled={busy || occupied.length > 0}
+              onPress={() => { setFailure(null); setNotice(null); mutation.reset(); setDialog({ name: repo.name }); }} />
+          </View>;
+        })}
+        {listingError && <View style={{ padding: tokens.space.md, gap: tokens.space.sm }}><Label danger>读取仓库列表失败：{listingError}</Label>
+          <Row><Button label="重试读取仓库" disabled={refreshing} onPress={() => void refresh()} /></Row></View>}
       </SettingsCard>
       {!dialog && operationState}
       {notice && <Label>{notice}</Label>}

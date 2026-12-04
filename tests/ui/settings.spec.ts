@@ -9,7 +9,7 @@ test("settings keeps provider installations separate and reports host diagnostic
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await openSettings(page);
-  await expect(page.getByRole("heading")).toHaveText(["仓库管理", "Agent 技能", "连接状态"]);
+  await expect(page.getByRole("heading")).toHaveText(["仓库管理", "Agent 技能", "连接状态", "Details"]);
   await expect(page.getByTestId("zootree-repo-app").getByText("/fixtures/app", { exact: true })).toBeVisible();
   await expect(page.getByText("Zootree 0.2.3", { exact: true })).toBeVisible();
   await page.getByLabel("Agent", { exact: true }).selectOption("claude");
@@ -19,6 +19,54 @@ test("settings keeps provider installations separate and reports host diagnostic
   await expect(page.getByText("尚未安装官方技能。", { exact: true })).toBeVisible();
   await expect(page.getByText("/fixtures/codex/skills/zootree-usage", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("repository search matches name and path and clears back to the full list", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await openSettings(page);
+  const search = page.getByRole("textbox", { name: "搜索仓库" });
+  const app = page.getByTestId("zootree-repo-app");
+  const api = page.getByTestId("zootree-repo-api");
+  await expect(app).toBeVisible();
+  await expect(api).toBeVisible();
+
+  await search.fill(" APP ");
+  await expect(app).toBeVisible();
+  await expect(api).toHaveCount(0);
+  await search.fill("/FIXTURES/API");
+  await expect(api).toBeVisible();
+  await expect(app).toHaveCount(0);
+  await search.fill("unregistered");
+  await expect(page.getByText("没有匹配的仓库。", { exact: true })).toBeVisible();
+  await expect(page.getByText("尚未登记仓库", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "添加仓库", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "清空仓库搜索" }).click();
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await expect(app).toBeVisible();
+  await expect(api).toBeVisible();
+});
+
+test("settings cards align with the host details and repository rows have a compact inset", async ({ page }) => {
+  await page.goto("/");
+  await openSettings(page);
+  const repo = page.getByTestId("zootree-repo-app");
+  await expect(repo).toBeVisible();
+  const name = await repo.getByText("app", { exact: true }).boundingBox();
+  const row = await repo.boundingBox();
+  expect(row!.height).toBeLessThanOrEqual(52);
+  expect(name!.x - row!.x).toBeGreaterThanOrEqual(12);
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const details = await page.getByTestId("fixture-plugin-details-card").boundingBox();
+    for (const card of ["repository", "skill", "connection"]) {
+      const box = await page.getByTestId(`zootree-${card}-settings-card`).boundingBox();
+      expect(box!.x).toBeCloseTo(details!.x, 0);
+      expect(box!.width).toBeCloseTo(details!.width, 0);
+    }
+  }
 });
 
 test("adding a host repository suggests a name, preserves edits and prevents duplicate submission", async ({ page }) => {

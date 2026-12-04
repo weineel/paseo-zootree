@@ -1,7 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { useWindowDimensions } from "react-native";
+import { ScrollView, useWindowDimensions } from "react-native";
+import { SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { BoardScreen } from "../../client/board.tsx";
 import { SettingsScreen } from "../../client/settings.tsx";
 import { SidebarFixture } from "./sidebar-fixture.tsx";
@@ -23,7 +24,12 @@ function Fixture() {
   return <QueryClientProvider client={client}>
     {screen === "board" ? <BoardScreen {...props} params={{}} openSettings={() => setScreen("settings")}
       navigation={{ openAgent: ({ agentId }) => { navigations.push(agentId); }, openWorkspace: ({ workspaceId }) => { navigations.push(workspaceId); } }} />
-      : <SettingsScreen {...props} />}
+      : <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: props.layout.compact ? 16 : 32 }}>
+        <SettingsScreen {...props} />
+        <SettingsSection title="Details">
+          <SettingsCard testID="fixture-plugin-details-card">Plugin version</SettingsCard>
+        </SettingsSection>
+      </ScrollView>}
   </QueryClientProvider>;
 }
 createRoot(document.getElementById("root")!).render(window.location.pathname === "/sidebar" ? <SidebarFixture /> : <Fixture />);
