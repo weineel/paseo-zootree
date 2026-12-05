@@ -47,7 +47,9 @@ paseo plugin ls paseo-zootree
 
 ## 看板
 
-1. 在 **插件设置 → 仓库管理** 添加 daemon 主机上的 Git 仓库路径，名称可自动生成或修改；也可使用 `zootree repo add /absolute/path/to/repo --name repo --default-target-branch main`。Backlog 和 TODO 泳道标题右侧的 `+` 用于创建对应任务。新建 TODO 时可搜索仓库名或路径，勾选后默认预选源仓库当前本地分支，也可搜索并改选本地目标分支，筛选不会清空已有选择；detached HEAD 时须手动选择，读取失败可重试。创建时保存目标分支名，启动按该分支最新提交创建 worktree；启动前发现目标分支已删除时会阻止启动，提示恢复分支或重新创建 TODO。Zootree 为新任务分配与 CLI 相同的双词工作区名，例如 `tall-dawn`。Backlog 草稿可编辑、删除或转为 TODO。
+1. 在 Backlog 或 TODO 泳道标题右侧点击 `+`。表单可搜索并勾选仓库，也可在「仓库和目标分支」区域添加当前 daemon 主机上的 Git 路径。添加后可直接选分支，提交表单时才登记仓库，同一实际路径会复用已有登记。也可在 **插件设置 → 仓库管理** 单独登记，或使用 `zootree repo add /absolute/path/to/repo --name repo --default-target-branch main`。
+
+   新选仓库默认预选当前本地分支，可搜索并改选，筛选时会保留已有选择。detached HEAD 时须手动选择，读取失败可重试。Backlog 可预存仓库和目标分支，转 TODO 时带入并允许修改。启动前会检查目标分支是否存在，从该分支当时的最新提交创建 worktree。Zootree 为新任务分配与 CLI 相同的双词工作区名，例如 `tall-dawn`。
 2. 从 TODO 启动，选择当前主机可用的 Paseo provider 或已保存的 Agent profile。直接选择 provider 时使用默认模型，若模型列表未标记默认值，则使用首个模型；选择 profile 时应用其模型、模式、思考级别和 provider 选项，配置包含 system prompt 时也会传给新会话。启动 prompt 默认预填任务标题和完整描述，可编辑或恢复任务内容，作为首条用户消息发送。提交后保存配置和 prompt，启动失败重试沿用本次提交内容。插件将 Zootree 任务标题用作首次关联的 Paseo 工作区标题，并保留 Paseo 中已有的自定义标题。卡片主操作按状态显示；点按查看详情，更多菜单保留其他操作。评审列及其操作入口已移除，旧评审任务仍归入 In Progress，不影响任务与会话历史。
 3. 完成时可选择要合并的仓库，默认全选；支持 Zootree 的 squash、rebase、merge，以及推送、清理和强制选项。全部不选时可“仅完成任务”，不合并或推送代码。清理仍作用于全部仓库的 worktree，包括未选仓库；不勾选清理则全部保留。Zootree 要求切换注册仓库的分支时，界面列出各仓库、当前分支、目标分支和待合入的任务分支。取消时如需丢弃未提交改动，界面再次确认。
 4. 保留 worktree 时保留 Paseo 项目与工作区。完成或取消并清理目录后，插件移除根目录对应任务目录的 Paseo 项目；归在源仓库等共享项目下的任务仅归档其工作区，保留其他内容。普通用户会话归档保留历史。项目移除使用宿主注入的 `PASEO_HOME` 和 `PASEO_CLI`（未指定时查找 PATH 中的 `paseo`），CLI 须支持 `project delete --home --json`，已验证 0.18.2；不自动启动其他实例。重开会先经 Zootree 恢复目录，然后打开或复用工作区，用户可自行开始新会话。遇到无法恢复的任务分支或占用路径时，重开表单提供 Zootree 的来源和覆盖选项。

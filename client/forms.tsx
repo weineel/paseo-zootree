@@ -1,17 +1,16 @@
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { Pressable, View, type ViewStyle } from "react-native";
-import { branchesRpc, detailRpc, taskPrompt, type Action, type Board } from "../shared/rpc.ts";
+import { useState } from "react";
+import { View } from "react-native";
+import { detailRpc, sameRepoSelection, taskPrompt, type Action, type Board } from "../shared/rpc.ts";
 import { tokens } from "./design-system.ts";
-import { Button, Field, FormFrame, Glyph, Label, Note, Row, Toggle, useColors, useInitialFocus, useUi } from "./ui.tsx";
+import { RepositoryPicker, repoChoice } from "./repository-picker.tsx";
+import { Button, Field, FormFrame, Glyph, Label, Note, Row, Toggle, useInitialFocus } from "./ui.tsx";
 
 export type Task = Board["workspaces"][number];
 export type Backlog = Board["backlog"][number];
 type FormProps = { hostId: string; busy: boolean; submit: (action: Action) => void };
 type Strategy = Extract<Action, { kind: "done" }>["strategy"];
-type Repositories = Extract<Action, { kind: "create" }>["repos"];
 
 export function workspaceTarget(task: Task) {
   return { name: task.name, createdAt: task.created_at };
@@ -22,117 +21,25 @@ export function DraftForm({ type, item, id, repos, reposError, hostId, busy, sub
 }) {
   const [title, setTitle] = useState(item?.title ?? "");
   const [description, setDescription] = useState(item?.description ?? "");
-  const [selected, setSelected] = useState<Repositories>([]);
-  const [repoSearch, setRepoSearch] = useState("");
-  const search = repoSearch.trim().toLowerCase();
-  const matchesRepo = (repo: Board["repos"][number]) => `${repo.name}\n${repo.path}`.toLowerCase().includes(search);
-  const canSave = !!title.trim() && (type === "backlog" || (selected.length > 0 && selected.every((repo) => repo.target_branch)));
-  function setBranch(name: string, value: string | null) {
-    setSelected((previous) => {
-      if (value === null) return previous.filter((repo) => repo.name !== name);
-      return previous.some((repo) => repo.name === name)
-        ? previous.map((repo) => repo.name === name ? { name, target_branch: value } : repo)
-        : [...previous, { name, target_branch: value }];
-    });
-  }
+  const [selected, setSelected] = useState(() => (item?.repos ?? []).map(repoChoice));
+  const [adding, setAdding] = useState(false);
+  const valid = selected.every(({ source, branch, valid }) => valid || (type === "backlog" && !("pending" in source)
+    && item?.repos?.some((entry) => sameRepoSelection(entry, { ...source, target_branch: branch }))));
+  const canSave = !!title.trim() && !adding && valid && (type === "backlog" || selected.length > 0);
+  const selections = selected.map(({ source, branch }) => ({ ...source, target_branch: branch }));
   return <FormFrame footer={<>
     {type === "backlog" && item && <Button label="删除 Backlog" icon="Trash2" danger disabled={busy}
       onPress={() => submit({ kind: "delete-backlog", id: item.id })} />}
     <Button label={type === "create" ? "创建 TODO" : "保存 Backlog"} icon={type === "create" ? "Plus" : "Check"} primary disabled={busy || !canSave}
       onPress={() => submit(type === "create"
-        ? { kind: "create", id, fromBacklog: Boolean(item), title, description, repos: selected }
-        : { kind: "save-backlog", id: item?.id, title, description })} />
+        ? { kind: "create", id, fromBacklog: Boolean(item), title, description, repos: selections }
+        : { kind: "save-backlog", id: item?.id, title, description, repos: selections })} />
   </>}>
     <Field label="标题" value={title} onChange={setTitle} autoFocus />
     <Field label="描述" value={description} onChange={setDescription} multiline />
-    {type === "create" && <>
-      <View style={{ gap: 4 }}><Label bold>仓库和目标分支</Label><Label muted variant="small">勾选仓库后默认使用当前分支，也可改选其他本地分支。</Label></View>
-      {reposError ? <Note danger>{reposError}</Note> : repos.length === 0 && <Note>在插件设置中添加仓库后，刷新任务列表。</Note>}
-      {repos.length > 0 && <View style={{ gap: 8 }}>
-        <Field label="搜索仓库" value={repoSearch} onChange={setRepoSearch} />
-        <Label muted variant="small">已选 {selected.length} / {repos.length} 个仓库</Label>
-        <View style={{ gap: 0 }}>
-          {repos.map((repo) => <RepoPicker key={repo.name} repo={repo} hostId={hostId} hidden={!matchesRepo(repo)}
-            selected={selected.find((entry) => entry.name === repo.name)?.target_branch}
-            setBranch={(branch) => setBranch(repo.name, branch)} />)}
-        </View>
-        {!repos.some(matchesRepo) && <Label muted>没有匹配的仓库。已选仓库和目标分支仍会保留。</Label>}
-      </View>}
-    </>}
+    <RepositoryPicker hostId={hostId} repos={repos} reposError={reposError} busy={busy}
+      choices={selected} setChoices={setSelected} adding={adding} setAdding={setAdding} />
   </FormFrame>;
-}
-
-function RepoPicker({ repo, hostId, selected, setBranch, hidden }: {
-  repo: Board["repos"][number]; hostId: string; selected?: string; setBranch: (branch: string | null) => void; hidden: boolean;
-}) {
-  const getBranches = useRpc(branchesRpc);
-  const c = useColors(), ui = useUi();
-  const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState(false);
-  const [focused, setFocused] = useState<string | null>(null);
-  const focusStyle = (id: string): ViewStyle => ui.platform === "web" ? {
-    cursor: "pointer", outlineStyle: "solid", outlineColor: c.foregroundMuted, outlineWidth: focused === id ? 1 : 0, outlineOffset: 2,
-  } : {};
-  const { data, error, isPending, isFetching, refetch } = useQuery({
-    queryKey: ["zootree", "branches", hostId, repo.name, repo.path], queryFn: () => getBranches({ name: repo.name }),
-    enabled: selected !== undefined, staleTime: 0, refetchOnWindowFocus: false,
-  });
-  useEffect(() => {
-    if (selected === "" && !isFetching && !error && !data?.error && data?.currentBranch && data.branches.includes(data.currentBranch)) {
-      setBranch(data.currentBranch); setExpanded(false);
-    }
-  }, [selected, isFetching, error, data, setBranch]);
-  const branch = (data?.branches.includes(selected ?? "") ? selected : "") || "";
-  const matches = data?.branches.filter((branch) => branch.toLowerCase().includes(search.toLowerCase())) ?? [];
-  return <View testID={`zootree-repo-${repo.name}`} accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
-    style={{ display: hidden ? "none" : "flex", gap: 8, paddingVertical: 8, borderBottomWidth: .5, borderColor: c.border }}>
-    <Row style={{ flexWrap: "nowrap", gap: 8 }}>
-      <Pressable accessibilityRole="checkbox" accessibilityLabel={repo.name} accessibilityState={{ checked: selected !== undefined }} aria-checked={selected !== undefined}
-        onFocus={() => setFocused("repo")} onBlur={() => setFocused(null)}
-        onPress={() => { const checked = selected === undefined; setBranch(checked ? "" : null); setExpanded(checked); setSearch(""); }}
-        style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: ui.touch ? tokens.control.touch : 36, flexDirection: "row", alignItems: "center", gap: 8,
-          paddingHorizontal: 4, borderRadius: tokens.radius.control, backgroundColor: pressed ? c.surface1 : "transparent", ...focusStyle("repo") })}>
-        <Glyph name={selected !== undefined ? "SquareCheck" : "Square"} color={selected !== undefined ? c.accent : c.foregroundMuted} size={20} />
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Label lines={1}>{repo.name}</Label><Label muted mono variant="small" lines={1}>{repo.path}</Label>
-        </View>
-      </Pressable>
-      {selected !== undefined && <Pressable accessibilityRole="button" accessibilityLabel={branch ? `${repo.name} · ${branch}` : `选择 ${repo.name} 的目标分支`}
-        accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)}
-        onFocus={() => setFocused("branch")} onBlur={() => setFocused(null)}
-        style={({ pressed }) => ({ flexShrink: 1, maxWidth: "55%", minWidth: 0, minHeight: ui.touch ? tokens.control.touch : 36, paddingHorizontal: 8,
-          flexDirection: "row", alignItems: "center", gap: 6, borderWidth: .5, borderColor: c.border, borderRadius: tokens.radius.control,
-          backgroundColor: pressed ? c.surface1 : "transparent", ...focusStyle("branch") })}>
-        <Glyph name="GitBranch" muted size={14} /><Label variant="small" mono lines={1}>{branch || "选择目标分支"}</Label><Glyph name={expanded ? "ChevronUp" : "ChevronDown"} muted size={14} />
-      </Pressable>}
-    </Row>
-    {selected !== undefined && <>
-      {isPending ? <Label muted>正在读取本地分支…</Label> : null}
-      {(error || data?.error) && <Row>
-        <Label danger>{error?.message ?? data?.error}</Label>
-        <Button label="重试读取分支" onPress={() => void refetch()} />
-      </Row>}
-      {data && !data.error && <>
-        {!data.currentBranch && <Label muted variant="small">当前未检出本地分支，请手动选择目标分支。</Label>}
-        {expanded && <>
-          {data.currentBranch && <Label muted variant="small">当前分支：{data.currentBranch}</Label>}
-          <Field label={`搜索 ${repo.name} 的分支`} value={search} onChange={setSearch} />
-          <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 2 }}>
-            {matches.slice(0, 24).map((name) => <Pressable key={name} accessibilityRole="button" accessibilityLabel={`${repo.name} → ${name}`}
-              accessibilityState={{ selected: name === branch }} onPress={() => { setBranch(name); setExpanded(false); }}
-              onFocus={() => setFocused(`option:${name}`)} onBlur={() => setFocused(null)}
-              style={({ pressed }) => ({ minHeight: ui.touch ? tokens.control.touch : 32, paddingHorizontal: 8, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 8,
-                borderRadius: tokens.radius.control, backgroundColor: pressed || name === branch ? c.surface1 : "transparent", ...focusStyle(`option:${name}`) })}>
-              <View style={{ width: 16 }}>{name === branch && <Glyph name="Check" color={c.accent} size={16} />}</View>
-              <Label mono variant="small" lines={1}>{name}</Label>
-            </Pressable>)}
-          </ScrollView>
-          {!matches.length && <Label muted>没有匹配的本地分支。</Label>}
-          {matches.length > 24 && <Label muted>输入分支名称以缩小范围。</Label>}
-        </>}
-      </>}
-    </>}
-  </View>;
 }
 
 const providerNames: Record<string, string> = { codex: "Codex", claude: "Claude Code" };

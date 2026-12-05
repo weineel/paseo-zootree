@@ -127,6 +127,12 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   });
   const showResult = (entry: BoardOperation) => { viewEpoch.current++; setError(null); setOperationView(entry.id); setDialog(null); };
   const changeRecords = (open: boolean) => { viewEpoch.current++; setRecordsOpen(open); };
+  const returnToForm = () => {
+    if (dialog?.type === "create" || dialog?.type === "backlog") {
+      void cache.invalidateQueries({ queryKey: ["zootree", "branches", host.id] });
+    }
+    setOperationView(null);
+  };
   const formTitle = dialog?.type === "create" ? "创建 TODO" : dialog?.type === "backlog" ? dialog.item ? "编辑 Backlog" : "新建 Backlog"
     : dialog?.type === "start" ? "启动任务" : dialog?.type === "done" ? "完成任务" : dialog?.type === "cancel" ? "取消任务" : dialog?.type === "delete" ? "删除取消任务？" : "重开任务";
   const formProps = { hostId: host.id, busy, submit: (request: Action) => {
@@ -144,7 +150,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
       onRequestClose={() => dismissCurrent.current()} dismissOnBackdrop={!confirmation && !deleteRequest && dialog?.type !== "delete"}>
         {error && <View style={{ padding: 12 }}><Note danger>{error}</Note></View>}
         {dialog && <View style={{ flex: 1, minHeight: 0, display: operationView || deleteRequest ? "none" : "flex" }}>
-          {dialog.type === "backlog" && <DraftForm {...formProps} type="backlog" item={dialog.item} id="" repos={[]} />}
+          {dialog.type === "backlog" && <DraftForm {...formProps} type="backlog" item={dialog.item} id="" repos={board?.repos ?? []} reposError={board?.reposError} />}
           {dialog.type === "create" && <DraftForm {...formProps} type="create" item={dialog.item} id={dialog.id} repos={board?.repos ?? []} reposError={board?.reposError} />}
           {dialog.type === "start" && <StartForm {...formProps} task={dialog.task} />}
           {dialog.type === "done" && <DoneForm {...formProps} task={dialog.task} />}
@@ -158,7 +164,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
         {operationView && (confirmation ? <ConfirmationView value={confirmation} busy={busy}
           onExit={requestClose} onConfirm={() => { const next = confirmedRequest(confirmation); if (next) submit(next, confirmation.id); }} />
           : <OperationView job={job} busy={busy} returnToRecords={recordsOpen} onClose={close} onStop={() => requestStop(operationView)}
-            onBack={dialog && job?.result?.state === "error" ? () => setOperationView(null) : undefined} />)}
+            onBack={dialog && job?.result?.state === "error" ? returnToForm : undefined} />)}
     </FormModal>
   </>;
 }

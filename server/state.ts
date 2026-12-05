@@ -3,7 +3,7 @@ import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFi
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { agentConfig, backlogItem, boardOperation, name } from "../shared/rpc.ts";
+import { agentConfig, backlogItem, boardOperation, name, repoRef } from "../shared/rpc.ts";
 
 const taskState = z.object({
   createdAt: z.string(),
@@ -33,14 +33,21 @@ const trackedOperation = boardOperation.extend({
 export type TrackedOperation = z.infer<typeof trackedOperation>;
 const creation = z.discriminatedUnion("status", [
   z.object({ status: z.literal("dispatching") }),
-  z.object({ status: z.literal("accepted"), operationId: z.string() }),
+  z.object({ status: z.literal("accepted"), operationId: z.string(), registeredRepos: z.array(name).optional(),
+    expected: z.object({ workspace: name, title: z.string(), repos: z.array(repoRef) }).optional() }),
   z.object({ status: z.literal("created"), name }),
 ]);
+const repoOperation = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("dispatching"), startedAt: z.string().optional() }),
+  z.object({ status: z.literal("accepted"), id: z.string() }),
+]);
+export type RepoOperation = z.infer<typeof repoOperation>;
 const boardState = z.object({
   version: z.literal(1),
   backlog: z.array(backlogItem),
   tasks: z.record(z.string(), taskState),
   creations: z.record(z.string(), creation).default({}),
+  repoOperations: z.record(z.string(), repoOperation).default({}),
   operations: z.array(trackedOperation).default([]),
 });
 export type TaskState = z.infer<typeof taskState>;
@@ -118,7 +125,7 @@ export class State {
         contents = readFileSync(this.path, "utf8");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          return this.migrateLegacy() ?? { version: 1, backlog: [], tasks: {}, creations: {}, operations: [] };
+          return this.migrateLegacy() ?? { version: 1, backlog: [], tasks: {}, creations: {}, repoOperations: {}, operations: [] };
         }
         throw error;
       }

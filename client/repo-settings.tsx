@@ -5,17 +5,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { View, type TextInput as NativeTextInput, type TextStyle } from "react-native";
 import { repoManageRpc, type Board } from "../shared/rpc.ts";
 import { tokens } from "./design-system.ts";
-import { Button, Field, FormFrame, FormModal, Glyph, Label, Note, Row, useColors, useModalDismiss, useUi } from "./ui.tsx";
+import { Button, FormFrame, FormModal, Glyph, Label, Note, Row, useColors, useModalDismiss, useUi } from "./ui.tsx";
+import { directoryName, RepositoryFields, useRepositoryInput } from "./repository-fields.tsx";
 
 type Request = { kind: "add"; path: string; name?: string } | { kind: "remove"; name: string };
 type Pending = { operationId?: string; request: Request };
 type Result = { operationId?: string; repoName?: string; error?: string };
 type Feedback = { failure?: string | null; notice?: string | null };
 type Dialog = "add" | { name: string } | null;
-
-function directoryName(path: string) {
-  return path.trim().replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? "";
-}
 
 export function RepoSettings({ hostId, board, loading, refreshing, error, refresh }: {
   hostId: string; board?: Board; loading: boolean; refreshing: boolean; error: Error | null;
@@ -31,9 +28,7 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
     queryKey: pendingKey, queryFn: async () => null, enabled: false, initialData: null, gcTime: Infinity,
   });
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [path, setPath] = useState("");
-  const [name, setName] = useState("");
-  const [nameEdited, setNameEdited] = useState(false);
+  const input = useRepositoryInput();
   const [search, setSearch] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const searchInput = useRef<NativeTextInput>(null);
@@ -77,7 +72,6 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
   const query = search.trim().toLowerCase();
   const visibleRepos = query ? repos.filter((repo) => repo.name.toLowerCase().includes(query) || repo.path.toLowerCase().includes(query)) : repos;
   const listingError = error?.message ?? board?.reposError ?? board?.diagnostics.error;
-  const nameError = name.trim() && !/^[a-zA-Z0-9_-]+$/.test(name.trim()) ? "名称只能包含英文字母、数字、连字符和下划线。" : undefined;
   const removal = typeof dialog === "object" && dialog !== null ? dialog : null;
   const removingRepo = repos.find((repo) => repo.name === removal?.name);
   const blocked = removingRepo?.blockedBy ?? [];
@@ -115,7 +109,7 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
           }} />}
         </Row>
         <Button label="添加仓库" icon="Plus" primary style={{ minHeight: toolbarHeight }} disabled={busy} onPress={() => {
-          setPath(""); setName(""); setNameEdited(false); setFailure(null); setNotice(null); mutation.reset(); setDialog("add");
+          input.reset(); setFailure(null); setNotice(null); mutation.reset(); setDialog("add");
         }} />
       </Row>
       <SettingsCard testID="zootree-repository-settings-card">
@@ -147,16 +141,9 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
     </View>
     <FormModal title={dialog === "add" ? "添加仓库" : "移除仓库登记"} open={dialog !== null}
       size={dialog === "add" ? "form" : "confirmation"} dismissOnBackdrop={dialog === "add"} onRequestClose={() => setDialog(null)}>
-      {dialog === "add" ? <FormFrame footer={<Button label="添加" primary icon="Plus" disabled={busy || !path.trim() || !!nameError}
-        onPress={() => submit({ kind: "add", path: path.trim(), ...(name.trim() ? { name: name.trim() } : {}) })} />}>
-        <Label muted>填写当前 daemon 主机上的 Git 仓库路径。</Label>
-        <View pointerEvents={busy ? "none" : "auto"} style={{ gap: 16 }}>
-          <Field label="Git 仓库路径" value={path} autoFocus onChange={(value) => {
-            setPath(value); if (!nameEdited) setName(directoryName(value));
-          }} hint="支持绝对路径或 ~/ 开头的路径。" />
-          <Field label="仓库名称" value={name} onChange={(value) => { setNameEdited(true); setName(value); }}
-            hint="默认使用目录名，可修改。" error={nameError} />
-        </View>
+      {dialog === "add" ? <FormFrame footer={<Button label="添加" primary icon="Plus" disabled={busy || !input.value}
+        onPress={() => { if (input.value) submit({ kind: "add", ...input.value }); }} />}>
+        <RepositoryFields input={input} busy={busy} />
         {operationState}
       </FormFrame> : removal && <FormFrame fitContent footer={<>
         <Button label="保留登记" disabled={busy} onPress={() => setDialog(null)} />

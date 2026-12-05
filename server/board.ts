@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { lstat, realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { agentConfig, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type Detail, type Outcome, type RepoRequest, type Workspace } from "../shared/rpc.ts";
+import { agentConfig, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type Detail, type Outcome, type RegisteredSelection, type RepoRequest, type RepoSelection, type Workspace } from "../shared/rpc.ts";
 import { State, type TaskState, type TrackedOperation } from "./state.ts";
-import { exec, message, OperationPending, Zootree, ZootreeError, type Operation } from "./zootree.ts";
+import { message, OperationPending, Zootree, ZootreeError, type Operation } from "./zootree.ts";
 import { removePaseoProject } from "./paseo-projects.ts";
+import { registrationFailure, Repositories } from "./repositories.ts";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Track = (id: string) => void;
@@ -61,9 +61,12 @@ function sameDirectory(left: string | undefined, right: string) {
 export class BoardService {
   private readonly busy = new Set<string>();
   private readonly processing = new Set<string>();
+  readonly repositories: Repositories;
 
   constructor(readonly zootree = new Zootree(), private readonly state = new State(),
-    private readonly removeProject: (projectId: string) => Promise<void> = removePaseoProject) {}
+    private readonly removeProject: (projectId: string) => Promise<void> = removePaseoProject) {
+    this.repositories = new Repositories(zootree, state);
+  }
 
   async snapshot(paseo?: Paseo): Promise<Board> {
     const diagnostics = await this.zootree.diagnose();
@@ -74,7 +77,7 @@ export class BoardService {
       fallback.backlog = saved.backlog;
       fallback.operations = saved.operations;
       if (diagnostics.error) return fallback;
-      const [tasks, repos] = await Promise.allSettled([this.zootree.list(), this.zootree.repos()]);
+      const [tasks, repos] = await Promise.allSettled([this.zootree.list(), this.repositories.list()]);
       if (repos.status === "fulfilled") fallback.repos = repos.value;
       else fallback.reposError = message(repos.reason);
       if (tasks.status === "rejected") throw tasks.reason;
@@ -196,22 +199,8 @@ export class BoardService {
     })().catch((error) => console.error("无法保存 Zootree 操作状态", message(error)));
   }
 
-  async branches(name: string): Promise<{ branches: string[]; currentBranch: string | null }> {
-    const repo = (await this.zootree.repos()).find((repo) => repo.name === name);
-    if (!repo) throw new Error(`找不到已登记仓库 ${name}。`);
-    const options = {
-      cwd: repo.path === "~" ? homedir() : /^~[\\/]/.test(repo.path) ? join(homedir(), repo.path.slice(2)) : repo.path, timeout: 8000,
-    };
-    const [listing, current] = await Promise.all([
-      exec("git", ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], options),
-      exec("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], options).catch((error: unknown) => {
-        if (error && typeof error === "object" && "code" in error && error.code === 1) return null;
-        throw error;
-      }),
-    ]);
-    const branches = listing.stdout.trim().split("\n").filter(Boolean);
-    const currentBranch = current?.stdout.trim() ?? "";
-    return { branches, currentBranch: branches.includes(currentBranch) ? currentBranch : null };
+  branches(name: string) {
+    return this.repositories.branches({ name });
   }
 
   private async repoBlockers(name: string, tasks: Workspace[]) {
@@ -231,18 +220,9 @@ export class BoardService {
     try {
       let operation: Operation;
       if (input.kind === "status") {
-        operation = await this.zootree.wait(input.operationId);
+        operation = await this.repositories.wait(input.operationId);
       } else if (input.kind === "add") {
-        const expanded = input.path === "~" ? homedir() : /^~[\\/]/.test(input.path) ? join(homedir(), input.path.slice(2)) : input.path;
-        if (!isAbsolute(expanded)) throw new Error("请填写 daemon 主机上的绝对路径，或以 ~/ 开头的路径。");
-        const path = await realpath(expanded).catch(() => { throw new Error("Git 仓库路径不存在或无法访问。"); });
-        if (!(await stat(path)).isDirectory()) throw new Error("Git 仓库路径必须是目录。");
-        const result = await exec("git", ["rev-parse", "--is-inside-work-tree"], { cwd: path, timeout: 8000 })
-          .catch(() => { throw new Error("该目录不是有效的 Git 工作目录。"); });
-        if (result.stdout.trim() !== "true") throw new Error("请选择 Git 工作目录。");
-        const existing = (await this.zootree.repos()).find((repo) => sameDirectory(repo.path, path));
-        if (existing) throw new Error(`该路径已登记为 ${existing.name}。`);
-        operation = await this.zootree.mutate("/repos", { path, name: input.name });
+        return { repoName: await this.repositories.add(input) };
       } else {
         const blockers = await this.repoBlockers(input.name, await this.zootree.list());
         if (blockers.length) throw new Error(`仓库仍被以下任务占用：${blockers.join("、")}。请先结束任务并清理 worktree。`);
@@ -274,15 +254,21 @@ export class BoardService {
   private async apply(input: Action, paseo: Paseo, accepted?: Track): Promise<Outcome> {
     if (input.kind === "save-backlog") {
       const { id, title, description } = input;
-      this.state.update((state) => {
-        if (!id) state.backlog.push({ id: randomUUID(), title, description, created_at: new Date().toISOString() });
-        else {
-          const item = state.backlog.find((item) => item.id === id);
-          if (!item) throw new Error("此 Backlog 任务已移走或删除。");
-          Object.assign(item, { title, description });
-        }
-      });
-      return { state: "ok" };
+      const previous = id ? this.state.read().backlog.find((item) => item.id === id) : undefined;
+      if (id && !previous) throw new Error("此 Backlog 任务已移走或删除。");
+      const save = (repos?: RegisteredSelection[]): Outcome => {
+        const draft = { title, description, ...(repos ? { repos } : {}) };
+        this.state.update((state) => {
+          if (!id) state.backlog.push({ id: randomUUID(), ...draft, created_at: new Date().toISOString() });
+          else {
+            const item = state.backlog.find((item) => item.id === id);
+            if (!item) throw new Error("此 Backlog 任务已移走或删除。");
+            Object.assign(item, draft);
+          }
+        });
+        return { state: "ok" };
+      };
+      return input.repos ? this.repositories.save(input.repos, previous?.repos ?? [], save) : save();
     }
     if (input.kind === "delete-backlog") {
       this.state.update((state) => { state.backlog = state.backlog.filter((item) => item.id !== input.id); });
@@ -414,7 +400,9 @@ export class BoardService {
     const operationId = trackedId ?? (previous?.status === "accepted" ? previous.operationId : undefined);
     if (operationId) {
       accepted?.(operationId);
-      return this.finishCreate(input, () => this.zootree.wait(operationId));
+      return this.finishCreate(input, () => this.zootree.wait(operationId)).catch((error: unknown) => {
+        throw registrationFailure(error, previous?.status === "accepted" ? previous.registeredRepos ?? [] : []);
+      });
     }
     if (previous?.status === "dispatching") {
       throw new Error("该创建请求可能已被 Zootree 接受。请先在看板或 Zootree 中核对工作区，再发起新的创建请求。");
@@ -427,17 +415,28 @@ export class BoardService {
     if (input.fromBacklog && !saved.backlog.some((item) => item.id === input.id)) {
       throw new Error("此 Backlog 任务已移走或删除。");
     }
-    if (new Set(input.repos.map((repo) => repo.name)).size !== input.repos.length) {
-      throw new Error("每个仓库只能选择一个目标分支。");
-    }
-    return this.finishCreate(input, () => this.zootree.mutate("/workspaces", {
-      title: input.title, description: input.description, repos: input.repos,
-    }, (id) => {
-      this.state.update((state) => { state.creations[input.id] = { status: "accepted", operationId: id }; });
-      accepted?.(id);
-    }, () => {
-      this.state.update((state) => { state.creations[input.id] = { status: "dispatching" }; });
-    }));
+    const create = (selected: { name: string; target_branch: string }[], added: string[] = []) => {
+      const repos = selected.map(({ name, target_branch }) => ({ name, target_branch }));
+      if (new Set(repos.map((repo) => repo.name)).size !== repos.length) throw new Error("每个仓库只能选择一个目标分支。");
+      return this.finishCreate(input, () => this.zootree.mutate("/workspaces", { title: input.title, description: input.description, repos }, (id, workspace) => {
+        const name = workspaceName.safeParse(workspace);
+        const expected = name.success && input.repos.some((repo) => repo.path !== undefined)
+          ? { workspace: name.data, title: input.title, repos } : undefined;
+        this.state.update((state) => {
+          state.creations[input.id] = { status: "accepted", operationId: id, ...(expected ? { expected } : {}),
+            ...(added.length ? { registeredRepos: added } : {}) };
+        });
+        accepted?.(id);
+      }, () => {
+        this.state.update((state) => { state.creations[input.id] = { status: "dispatching" }; });
+      }));
+    };
+    const registered = input.repos.filter((repo): repo is Exclude<RepoSelection, { pending: true }> => !("pending" in repo));
+    if (!input.fromBacklog && registered.length === input.repos.length && registered.every((repo) => repo.path === undefined)) return create(registered);
+    return this.repositories.save(input.repos, [], async (selected, added) => {
+      if (added.length) await this.repositories.confirmRegistered(selected);
+      return create(selected, added);
+    });
   }
 
   private async finishCreate(input: CreateAction, run: () => Promise<Operation>): Promise<Outcome> {
@@ -445,14 +444,23 @@ export class BoardService {
     try {
       operation = await run();
     } catch (error) {
-      const status = this.state.read().creations[input.id]?.status;
-      if (error instanceof ZootreeError && (error.operation || status === "dispatching")) {
+      const creation = this.state.read().creations[input.id];
+      const expected = creation?.status === "accepted" ? creation.expected : undefined;
+      if (!(error instanceof ZootreeError)) throw error;
+      const lostOperation = !!expected && error.detail.code === "not_found" && !error.operation;
+      if (error.operation || creation?.status === "dispatching" || lostOperation) {
         // A create can save the workspace before a later step (such as saving the template) fails.
-        const name = error.operation?.workspace;
-        if (name && (await this.zootree.list()).some((task) => task.name === name)) {
+        const name = error.operation?.workspace ?? expected?.workspace;
+        const existing = name ? (await this.zootree.list()).find((task) => task.name === name) : undefined;
+        if (existing) {
+          if (expected?.workspace === existing.name && expected.title === existing.title && expected.repos.length === existing.repos.length
+            && expected.repos.every((repo, index) => repo.name === existing.repos[index].name && repo.target_branch === existing.repos[index].target_branch)) {
+            return { ...this.recordCreation(input, existing.name), warnings: [`TODO ${existing.name} 已创建。${error.message}`] };
+          }
           throw new Error(`${error.message} 请先核对已存在的工作区 ${name}，再发起新的创建请求。`);
         }
         this.state.update((state) => { delete state.creations[input.id]; });
+        if (lostOperation) throw new Error("Zootree 已不保留该操作，且未找到对应的工作区。可以返回表单重试创建。");
         if (error.detail.code === "busy" && error.detail.operation_id) {
           throw new Error("Zootree 分配的工作区名正被其他创建操作使用，请重试。");
         }
@@ -462,7 +470,7 @@ export class BoardService {
     return this.recordCreation(input, workspaceName.parse(operation.workspace));
   }
 
-  private recordCreation(input: CreateAction, name: string): Outcome {
+  private recordCreation(input: CreateAction, name: string): { state: "ok" } {
     this.state.update((state) => {
       state.creations[input.id] = { status: "created", name };
       if (input.fromBacklog) state.backlog = state.backlog.filter((item) => item.id !== input.id);

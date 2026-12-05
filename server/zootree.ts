@@ -22,7 +22,7 @@ const operation = z.object({
 });
 const discovery = z.object({ endpoint: z.string(), token: z.string(), protocol_version: z.number() });
 type Endpoint = z.infer<typeof discovery>;
-type Connection = Endpoint & { capabilities: string[] };
+type Connection = Endpoint & { capabilities: string[]; startedAt: string };
 export type Operation = z.infer<typeof operation>;
 const forwardedEnv = ["PATH", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "ZELLIJ", "ZELLIJ_SESSION_NAME", "HERDR_ENV", "HERDR_SOCKET_PATH"];
 export class OperationPending extends Error {
@@ -103,21 +103,25 @@ export class Zootree {
     return (await this.connect()).capabilities.includes(capability);
   }
 
-  async mutate(path: string, body: object, accepted?: (id: string) => void, dispatching?: () => void, method: "POST" | "DELETE" = "POST"): Promise<Operation> {
+  async daemonStartedAt() {
+    return (await this.connect()).startedAt;
+  }
+
+  async mutate(path: string, body: object, accepted?: (id: string, workspace?: string) => void, dispatching?: (startedAt?: string) => void, method: "POST" | "DELETE" = "POST"): Promise<Operation> {
     const endpoint = await this.connect();
     const env = Object.fromEntries(forwardedEnv.flatMap((key) => {
       const value = process.env[key];
       return value === undefined ? [] : [[key, value]];
     }));
     let current: Operation;
-    dispatching?.();
+    dispatching?.(endpoint.startedAt);
     try {
       current = operation.parse(await this.send(endpoint, path, { ...body, env }, method));
     } catch (error) {
       if (error instanceof ZootreeError) throw error;
       throw new Error(`无法确认 Zootree 是否收到操作。请刷新看板并核对状态再操作。 ${message(error)}`);
     }
-    accepted?.(current.id);
+    accepted?.(current.id, current.workspace);
     return this.wait(current.id, current, endpoint);
   }
 
@@ -167,14 +171,14 @@ export class Zootree {
       const endpoint = await readEndpoint();
       const info = z.object({
         version: z.string(), protocol_version: z.number(), min_compatible_protocol_version: z.number(),
-        capabilities: z.array(z.string()),
+        capabilities: z.array(z.string()), started_at: z.string(),
       }).parse(await this.send(endpoint, "/status"));
       if (info.version !== diagnostic.version || info.protocol_version < 1
           || info.min_compatible_protocol_version > 1
           || !["read_api", "operations", "branch_switch_confirmation"].every((key) => info.capabilities.includes(key))) {
         throw new Error(`Zootree daemon ${info.version} 与 ${diagnostic.path}（${diagnostic.version}）不兼容。请执行 zootree daemon stop 后重试。`);
       }
-      return { ...endpoint, capabilities: info.capabilities };
+      return { ...endpoint, capabilities: info.capabilities, startedAt: info.started_at };
     };
     try {
       return await probe();

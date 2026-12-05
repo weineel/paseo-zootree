@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { actionRpc, boardRpc, branchesRpc, detailRpc, draftIdRpc, dismissOperationRpc, stopOperationRpc, skillRpc, repoManageRpc } from "./shared/rpc.ts";
+import { actionRpc, boardRpc, branchesRpc, detailRpc, draftIdRpc, dismissOperationRpc, stopOperationRpc, skillRpc, repoManageRpc, inspectRepoRpc } from "./shared/rpc.ts";
 import { BoardService } from "./server/board.ts";
 import { manageSkill } from "./server/skills.ts";
 import { message } from "./server/zootree.ts";
@@ -10,9 +10,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(draftIdRpc, () => ({ id: randomUUID() }));
   server.handle(boardRpc, (_, { paseo }) => board.snapshot(paseo));
   server.handle(detailRpc, ({ name }) => board.zootree.info(name));
-  server.handle(branchesRpc, async ({ name }) => {
+  server.handle(branchesRpc, async (source) => {
     try {
-      return { ...await board.branches(name), error: null };
+      return { ...await board.repositories.branches(source), error: null };
     } catch (error) {
       return { branches: [], currentBranch: null, error: message(error) };
     }
@@ -28,5 +28,6 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(skillRpc, ({ provider, install }) => manageSkill(provider, install));
   server.handle(repoManageRpc, (request) => board.manageRepo(request));
+  server.handle(inspectRepoRpc, ({ path, name }) => board.repositories.inspect(path, name));
   return () => {};
 }

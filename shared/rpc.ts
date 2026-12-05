@@ -5,6 +5,17 @@ export const name = z.string().regex(/^[a-zA-Z0-9_-]+$/);
 export const status = z.enum(["pending", "in_progress", "done", "canceled"]);
 export const repoRef = z.object({ name, target_branch: z.string().min(1).nullable() });
 export const repo = z.object({ name, path: z.string(), default_target_branch: z.string().nullable() });
+const repoPath = z.string().trim().min(1);
+const targetBranch = z.string().min(1);
+const registeredSelection = z.object({ name, path: repoPath, target_branch: targetBranch });
+const pendingSelection = z.object({ pending: z.literal(true), path: repoPath, name: name.optional(), target_branch: targetBranch }).strict();
+const backlogSelection = z.union([pendingSelection, registeredSelection.strict()]);
+const taskSelection = z.union([pendingSelection, registeredSelection.partial({ path: true }).strict()]);
+export type RegisteredSelection = z.infer<typeof registeredSelection>;
+export type RepoSelection = z.infer<typeof taskSelection>;
+export function sameRepoSelection(a: RegisteredSelection, b: RepoSelection) {
+  return a.name === b.name && a.path === b.path && a.target_branch === b.target_branch;
+}
 export const workspace = z.object({
   name, title: z.string(), status, workspace_dir: z.string(),
   branch: z.string(), repos: z.array(repoRef), created_at: z.string(),
@@ -21,7 +32,7 @@ export const agentConfig = z.object({
   systemPrompt: z.string().optional(),
 });
 export const draft = z.object({ title: z.string().trim().min(1), description: z.string() });
-export const backlogItem = draft.extend({ id: z.string().uuid(), created_at: z.string().optional() });
+export const backlogItem = draft.extend({ id: z.string().uuid(), created_at: z.string().optional(), repos: z.array(registeredSelection).optional() });
 export const branchSwitch = z.object({
   repo: name, current: z.string(), target: z.string(), workspace_branch: z.string(),
 });
@@ -37,11 +48,11 @@ const card = workspace.extend({
 });
 const workspaceAction = z.object({ name, createdAt: z.string() });
 export const action = z.discriminatedUnion("kind", [
-  draft.extend({ kind: z.literal("save-backlog"), id: z.string().uuid().optional() }),
+  draft.extend({ kind: z.literal("save-backlog"), id: z.string().uuid().optional(), repos: z.array(backlogSelection).optional() }),
   z.object({ kind: z.literal("delete-backlog"), id: z.string().uuid() }),
   draft.extend({
     kind: z.literal("create"), id: z.string().uuid(), fromBacklog: z.boolean(),
-    repos: z.array(repoRef.extend({ target_branch: z.string().min(1) })).min(1),
+    repos: z.array(taskSelection).min(1),
   }),
   workspaceAction.extend({ kind: z.literal("review"), value: z.boolean() }),
   workspaceAction.extend({
@@ -90,15 +101,19 @@ export const boardRpc = defineRpc({
 export const repoManageRpc = defineRpc({
   name: "repo.manage",
   input: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("add"), path: z.string().trim().min(1), name: name.optional() }),
+    z.object({ kind: z.literal("add"), path: repoPath, name: name.optional() }),
     z.object({ kind: z.literal("remove"), name }),
     z.object({ kind: z.literal("status"), operationId: z.string().min(1) }),
   ]),
   output: z.object({ operationId: z.string().optional(), repoName: z.string().optional(), error: z.string().optional() }),
 });
 export type RepoRequest = z.infer<typeof repoManageRpc.input>;
+export const inspectRepoRpc = defineRpc({
+  name: "repo.inspect", input: z.object({ path: repoPath, name: name.optional() }),
+  output: z.object({ path: repoPath, registered: repo.nullable() }),
+});
 export const branchesRpc = defineRpc({
-  name: "board.branches", input: z.object({ name }),
+  name: "board.branches", input: z.union([z.object({ name }), z.object({ path: repoPath })]),
   output: z.object({ branches: z.array(z.string()), currentBranch: z.string().nullable(), error: z.string().nullable() }),
 });
 export const detailRpc = defineRpc({

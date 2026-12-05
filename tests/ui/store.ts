@@ -11,6 +11,7 @@ let pendingRepo: Exclude<RepoRequest, { kind: "status" }> | undefined;
 export const branchFixture: Record<string, { branches: string[]; currentBranch: string | null; error: string | null; delay: number }> = {
   app: { branches: ["main", "develop", "feature/mobile"], currentBranch: "feature/mobile", error: null, delay: 0 },
   api: { branches: ["main", "develop", "feature/mobile"], currentBranch: "main", error: null, delay: 0 },
+  "/fixtures/new-api": { branches: ["main", "develop"], currentBranch: "main", error: null, delay: 0 },
 };
 export const launchFixture: {
   profiles: { id: string; name: string; provider: string; model?: string; notes?: string }[];
@@ -71,8 +72,13 @@ export async function rpc(name: string, raw: unknown): Promise<unknown> {
     if (draftDelay) await new Promise((resolve) => setTimeout(resolve, draftDelay));
     return { id: crypto.randomUUID() };
   }
+  if (name === "repo.inspect") {
+    const path = input.path as string;
+    return { path, registered: board.repos.find((repo) => repo.path === path) ?? null };
+  }
   if (name === "board.branches") {
-    const branch = branchFixture[input.name as string];
+    const branch = branchFixture[(input.path ?? input.name) as string];
+    if (!branch) throw new Error("No branches configured for this test repository");
     if (branch.delay) await new Promise((resolve) => setTimeout(resolve, branch.delay));
     return structuredClone(branch);
   }
@@ -96,10 +102,23 @@ export async function rpc(name: string, raw: unknown): Promise<unknown> {
       } else if (!pending) board.workspaces = board.workspaces.filter((task) => task.name !== action.name);
     }
     const job: BoardOperation = { id: input.id as string, input: action, ...(pending ? { operationId: "fixture-operation" } : { result }) };
-    if (action.kind === "save-backlog" && !pending) {
-      const old = board.backlog.find((item) => item.id === action.id);
-      if (old) Object.assign(old, { title: action.title, description: action.description });
-      else board.backlog.push({ id: crypto.randomUUID(), title: action.title, description: action.description, created_at: new Date().toISOString() });
+    if ((action.kind === "save-backlog" || action.kind === "create") && !pending) {
+      const repos = action.repos?.map((selection) => {
+        if (!("pending" in selection)) return { name: selection.name, path: selection.path ?? "/fixture", target_branch: selection.target_branch };
+        const { path, target_branch } = selection;
+        let repo = board.repos.find((entry) => entry.path === path);
+        if (!repo) {
+          repo = { name: selection.name ?? path.split("/").at(-1) ?? "repo", path, default_target_branch: null };
+          board.repos.push(repo);
+        }
+        return { name: repo.name, path, target_branch };
+      });
+      if (action.kind === "save-backlog") {
+        const old = board.backlog.find((item) => item.id === action.id);
+        const fields = { title: action.title, description: action.description, repos };
+        if (old) Object.assign(old, fields);
+        else board.backlog.push({ id: crypto.randomUUID(), ...fields, created_at: new Date().toISOString() });
+      }
     }
     if (action.kind === "delete-backlog" && !pending) board.backlog = board.backlog.filter((item) => item.id !== action.id);
     board.operations.push(job);
