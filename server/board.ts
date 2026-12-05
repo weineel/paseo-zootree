@@ -5,7 +5,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { agentConfig, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type Detail, type Outcome, type RegisteredSelection, type RepoRequest, type RepoSelection, type Workspace } from "../shared/rpc.ts";
 import { State, type TaskState, type TrackedOperation } from "./state.ts";
 import { message, OperationPending, Zootree, ZootreeError, type Operation } from "./zootree.ts";
-import { removePaseoProject } from "./paseo-projects.ts";
+import { removePaseoProject, renamePaseoProject } from "./paseo-projects.ts";
 import { registrationFailure, Repositories } from "./repositories.ts";
 
 type Paseo = PluginHandlerContext["paseo"];
@@ -64,7 +64,7 @@ export class BoardService {
   readonly repositories: Repositories;
 
   constructor(readonly zootree = new Zootree(), private readonly state = new State(),
-    private readonly removeProject: (projectId: string) => Promise<void> = removePaseoProject) {
+    private readonly removeProject = removePaseoProject, private readonly renameProject = renamePaseoProject) {
     this.repositories = new Repositories(zootree, state);
   }
 
@@ -572,6 +572,24 @@ export class BoardService {
     return model.id;
   }
 
+  private async nameLaunchProject(task: Workspace, saved: TaskState, paseo: Paseo): Promise<void> {
+    if (!task.repos.length) return;
+    const { projectId, workspacePath } = saved;
+    if (!projectId || !workspacePath) throw new Error("找不到任务关联的 Paseo 项目。");
+    const getDefaultName = async () => {
+      const { projects } = await paseo.projects.list();
+      const project = projects.find((entry) => entry.projectId === projectId);
+      if (!project) throw new Error("找不到任务关联的 Paseo 项目。");
+      const root = project.projectRootPath;
+      if (project.projectCustomName !== null || !isAbsolute(root) || await realpath(root) !== workspacePath) return;
+      return project.projectDisplayName;
+    };
+    const defaultName = await getDefaultName();
+    if (defaultName === undefined) return;
+    const repos = task.repos.map((repo) => repo.name).join(",");
+    await this.renameProject(projectId, `${defaultName} (${repos})`, async () => await getDefaultName() === defaultName);
+  }
+
   private async launch(task: Detail, paseo: Paseo): Promise<Outcome> {
     if (task.status !== "in_progress") throw new Error("Zootree 尚未启动此任务。");
     const ref = await this.workspace(task, paseo).catch((error) => {
@@ -580,6 +598,8 @@ export class BoardService {
     const saved = stateFor(task, this.state.read().tasks[task.name]);
     if (saved.agentId) return { state: "ok", workspaceId: ref.id, agentId: saved.agentId };
     if ((!saved.agentConfig && !saved.provider) || !saved.agentRequest) throw new Error("缺少待启动的 Paseo 配置。");
+    const projectNameWarning = await this.nameLaunchProject(task, saved, paseo)
+      .catch((error) => `设置 Paseo 项目名失败。 ${message(error)}`);
     try {
       // Old pending launches stored provider/model separately. Keep them recoverable.
       const config = saved.agentConfig ?? { provider: `${saved.provider}/${saved.model ?? await this.providerModel(saved.provider!, paseo)}` };
@@ -590,9 +610,10 @@ export class BoardService {
         config, title: task.title, prompt,
       });
       this.save(task, { agentId: agent.id, followUp: undefined });
-      return { state: "ok", workspaceId: ref.id, agentId: agent.id };
+      return { state: "ok", workspaceId: ref.id, agentId: agent.id, ...(projectNameWarning ? { warnings: [projectNameWarning] } : {}) };
     } catch (error) {
-      throw new Error(`Zootree 已启动，Paseo 会话启动失败。 ${message(error)}`);
+      const launchError = `Zootree 已启动，Paseo 会话启动失败。 ${message(error)}`;
+      throw new Error(projectNameWarning ? `${launchError}\n${projectNameWarning}` : launchError);
     }
   }
 

@@ -241,7 +241,9 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
   assert.equal((await act({ kind: "retry", ...target })).state, "error");
   assert.equal(workspaceTitle, taskTitle);
   launchFails = false;
-  assert.deepEqual(await act({ kind: "retry", ...target }), { state: "ok", workspaceId: workspace.id, agentId: "agent-1" });
+  assert.deepEqual(await act({ kind: "retry", ...target }), {
+    state: "ok", workspaceId: workspace.id, agentId: "agent-1", warnings: ["设置 Paseo 项目名失败。 找不到任务关联的 Paseo 项目。"],
+  });
   workspaceTitle = "手动修改的工作区名";
   assert.equal((await act({ kind: "open", ...target })).state, "ok");
   assert.equal(workspaceTitle, "手动修改的工作区名");

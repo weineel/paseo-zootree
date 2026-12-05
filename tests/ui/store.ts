@@ -15,11 +15,11 @@ export const branchFixture: Record<string, { branches: string[]; currentBranch: 
 };
 export const launchFixture: {
   profiles: { id: string; name: string; provider: string; model?: string; notes?: string }[];
-  profilesError: string | null; detailDelay: number; description: string;
+  profilesError: string | null; projectNameWarning: string | null; detailDelay: number; description: string;
 } = {
   profiles: [{ id: "review", name: "代码审查", provider: "codex", model: "model-review", notes: "审查正确性和测试覆盖。" },
     { id: "offline", name: "离线配置", provider: "unavailable" }],
-  profilesError: null, detailDelay: 0,
+  profilesError: null, projectNameWarning: null, detailDelay: 0,
   description: "保留现有多仓生命周期，通过五个泳道查看任务。这里是完整的任务描述和工作区信息。",
 };
 const task = (name: string, status: Board["workspaces"][number]["status"], title: string) => ({
@@ -94,7 +94,10 @@ export async function rpc(name: string, raw: unknown): Promise<unknown> {
     let result: Outcome = { state: "ok" };
     if (action.kind === "done" && (action.repos === undefined || action.repos.includes("app")) && !action.switches?.length) result = { state: "switches", switches: [{ repo: "app", current: "main", target: "develop", workspace_branch: "zootree/calm-forest" }] };
     if (action.kind === "open") result = { state: "ok", workspaceId: `workspace-${action.name}` };
-    if (action.kind === "start") result = { state: "ok", workspaceId: `workspace-${action.name}`, agentId: `agent-${action.name}` };
+    if (action.kind === "start") {
+      result = { state: "ok", workspaceId: `workspace-${action.name}`, agentId: `agent-${action.name}`,
+        warnings: launchFixture.projectNameWarning ? [launchFixture.projectNameWarning] : undefined };
+    }
     if (action.kind === "delete") {
       if (deleteFixture.error) result = { state: "error", message: deleteFixture.error };
       else if (deleteFixture.changes.length && JSON.stringify(action.changes) !== JSON.stringify(deleteFixture.changes)) {

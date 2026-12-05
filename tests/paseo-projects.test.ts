@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { removePaseoProject } from "../server/paseo-projects.ts";
+import { removePaseoProject, renamePaseoProject } from "../server/paseo-projects.ts";
 import { exec } from "../server/zootree.ts";
 
 function environment(t: TestContext, values: Record<string, string | undefined>) {
@@ -48,7 +48,7 @@ else {
 });
 
 const cli = process.env.PASEO_TEST_CLI;
-test("real Paseo removal targets one isolated home and preserves the other home and directory", { skip: !cli, timeout: 90_000 }, async (t) => {
+test("real Paseo rename and removal target one isolated home and preserve the other home and directory", { skip: !cli, timeout: 90_000 }, async (t) => {
   const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/paseo-project-integration-`));
   const homes = [join(root, "a"), join(root, "b")], projectPath = join(root, "project");
   await mkdir(projectPath);
@@ -80,6 +80,14 @@ test("real Paseo removal targets one isolated home and preserves the other home 
   const otherProjects = await run(homes[1], ["project", "ls"]);
   const otherLock = JSON.parse(await readFile(join(homes[1], "paseo.pid"), "utf8"));
   environment(t, { PASEO_HOME: homes[0], PASEO_CLI: cli, PASEO_HOST: otherLock.listen, PASEO_PASSWORD: "wrong-fixture-password" });
+  const name = "project (zootree,paseo-zootree)";
+  await renamePaseoProject(project.projectId, name, async () => false);
+  assert.deepEqual(await run(homes[0], ["project", "ls"]), [project]);
+  await renamePaseoProject(project.projectId, name, async () => true);
+  const [renamed] = await run(homes[0], ["project", "ls"]);
+  assert.equal(renamed.projectId, project.projectId);
+  assert.equal(renamed.name, name);
+  assert.deepEqual(await run(homes[1], ["project", "ls"]), otherProjects);
   await removePaseoProject(project.projectId);
   assert.deepEqual(await run(homes[0], ["project", "ls"]), []);
   assert.deepEqual(await run(homes[0], ["workspace", "ls"]), []);
