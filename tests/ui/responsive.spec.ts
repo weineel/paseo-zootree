@@ -26,6 +26,7 @@ test.describe("touch tablet", () => {
   test("actions work without hover and theme/reduced-motion updates stay readable", async ({ page }) => {
     await page.goto("/");
     const card = page.getByTestId("zootree-task-calm-forest");
+    await expect(card.getByTestId("zootree-card-actions")).toHaveCSS("position", "relative");
     const open = card.getByRole("button", { name: "打开工作区", exact: true });
     await open.tap();
     await expect.poll(() => page.evaluate(() => window.fixture.navigations)).toEqual(["workspace-calm-forest"]);

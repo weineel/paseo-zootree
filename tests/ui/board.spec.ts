@@ -26,6 +26,42 @@ test("desktop and phone cards omit repeated stage labels", async ({ page }) => {
   }
 });
 
+test("desktop card shortcuts overlay the bottom right without resizing the card", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const card = page.getByTestId("zootree-task-swift-river");
+  const shortcuts = card.getByTestId("zootree-card-actions");
+  await expect(card).toBeVisible();
+  await expect(shortcuts).toBeHidden();
+  const bounds = (await card.boundingBox())!;
+  const lastLine = (await card.getByText("+1 个仓库", { exact: true }).boundingBox())!;
+  expect(bounds.y + bounds.height - (lastLine.y + lastLine.height)).toBeLessThan(18);
+
+  await card.hover();
+  await expect(shortcuts).toBeVisible();
+  await expect(shortcuts).toHaveCSS("position", "absolute");
+  const actions = (await shortcuts.boundingBox())!;
+  const hoveredBounds = (await card.boundingBox())!;
+  const rightInset = hoveredBounds.x + hoveredBounds.width - (actions.x + actions.width);
+  const bottomInset = hoveredBounds.y + hoveredBounds.height - (actions.y + actions.height);
+  expect(rightInset).toBeGreaterThanOrEqual(0);
+  expect(rightInset).toBeLessThan(12);
+  expect(bottomInset).toBeGreaterThanOrEqual(0);
+  expect(bottomInset).toBeLessThan(12);
+  expect(hoveredBounds.height).toBe(bounds.height);
+
+  await card.click({ position: { x: 20, y: 12 } });
+  await page.getByRole("button", { name: "刷新", exact: true }).hover();
+  await expect(shortcuts).toBeHidden();
+
+  await page.getByTestId("zootree-screen").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(card).toBeFocused();
+  await expect(shortcuts).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(shortcuts.getByRole("button", { name: "更多操作", exact: true })).toBeFocused();
+});
+
 test("creation buttons sit in their lanes and restore focus after closing", async ({ page }) => {
   await page.goto("/");
   const backlog = page.getByTestId("zootree-column-backlog").getByRole("button", { name: "新建 Backlog", exact: true });

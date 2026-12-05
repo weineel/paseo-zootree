@@ -11,13 +11,27 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
   onFocus: () => void; register: (value: View | null) => void;
 }) {
   const ui = useUi(), c = useColors(), look = usePalette();
-  const [hover, setHover] = useState(false), [focus, setFocus] = useState(false);
+  const [hover, setHover] = useState(false), [focusVisible, setFocusVisible] = useState(false);
   const lastClick = useRef(0);
   const data = card.kind === "task" ? card.task : card.draft;
   const lane = lanes.find((lane) => lane.id === (card.kind === "task" ? card.task.status : "backlog"))!;
   const primary = primaryAction(card), spacing = ui.compact ? tokens.card.compact : tokens.card.pointer;
   const failed = card.kind === "task" && !!card.task.followUp;
-  const showActions = ui.touch || ui.compact || hover || focus || keyboardFocus;
+  const backgroundColor = highlighted ? look.highlight : current ? look.selected : failed ? look.failed : look.card;
+  const showActions = ui.touch || hover || focusVisible || keyboardFocus;
+  const status = busy && <Label variant="small" muted>处理中…</Label>;
+  const actions = <View testID="zootree-card-actions" style={{
+    display: showActions ? "flex" : "none", flexDirection: "row", gap: 4, alignItems: "center",
+    ...(ui.touch ? { marginStart: "auto" } : {
+      position: "absolute", right: tokens.space.xs, bottom: tokens.space.xs, zIndex: 1,
+      backgroundColor, borderRadius: tokens.radius.control,
+    }),
+  }}>
+    <Button label="更多操作" icon="Ellipsis" iconOnly kind="plain" small disabled={busy}
+      onPress={(event) => { event?.stopPropagation(); onMenu(event ? { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY } : undefined); }} />
+    <Button label={primary.label} icon={primary.icon} small kind="outline" disabled={busy || (primary.kind === "open" && card.kind === "task" && !canOpen(card.task))}
+      onPress={(event) => { event?.stopPropagation(); onAction(primary.kind); }} />
+  </View>;
   const activate = () => {
     const now = Date.now();
     onSelect();
@@ -35,13 +49,22 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
     tabIndex={0} ref={register} testID={card.kind === "task" ? `zootree-task-${card.task.name}` : `zootree-backlog-${card.draft.id}`}
     accessibilityLabel={`查看 ${data.title} 的详情`} accessibilityState={{ selected: current }} aria-current={current ? true : undefined}
     onPress={activate} onLongPress={(event) => onMenu({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY })}
-    delayLongPress={tokens.motion.longPress} onFocus={() => { setFocus(true); onFocus(); }} onBlur={() => setFocus(false)}
+    delayLongPress={tokens.motion.longPress}
+    onFocus={(event) => {
+      const target = event.target as unknown as { matches?: (selector: string) => boolean } | null;
+      setFocusVisible(ui.platform === "web" && !!target?.matches?.(":focus-visible"));
+      onFocus();
+    }}
+    onBlur={(event) => {
+      const { currentTarget, relatedTarget } = event as unknown as { currentTarget?: { contains?: (target: unknown) => boolean }; relatedTarget?: unknown };
+      if (!currentTarget?.contains?.(relatedTarget ?? null)) setFocusVisible(false);
+    }}
     onHoverIn={() => { if (ui.platform !== "web") setHover(true); }} onHoverOut={() => { if (ui.platform !== "web") setHover(false); }}
     style={({ pressed }) => ({
       paddingHorizontal: spacing.horizontal, paddingTop: spacing.top, paddingBottom: spacing.bottom, gap: spacing.gap,
       borderRadius: tokens.radius.card, borderWidth: .5,
       borderColor: highlighted || current ? look.selectedBorder : failed ? look.failedBorder : c.border,
-      backgroundColor: highlighted || pressed ? look.highlight : current ? look.selected : failed ? look.failed : look.card,
+      backgroundColor: pressed ? look.highlight : backgroundColor,
       shadowColor: look.shadow.color, shadowOffset: { width: 0, height: hover || pressed ? 2 : 1 },
       shadowRadius: hover || pressed ? 6 : 2, shadowOpacity: hover || pressed ? look.shadow.raisedOpacity : look.shadow.opacity,
       ...(ui.platform === "web" ? { cursor: "pointer", userSelect: "none", outlineStyle: keyboardFocus ? "solid" : "none", outlineWidth: 1,
@@ -60,14 +83,6 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
         {card.task.repos.length > 2 && <Label muted variant="small">+{card.task.repos.length - 2} 个仓库</Label>}
       </View>}
     {failed && <Label danger variant="small">Paseo 步骤未完成，需要重试</Label>}
-    <Row style={{ minHeight: ui.touch ? 44 : 28, flexWrap: "nowrap" }}>
-      {busy && <Label variant="small" muted>处理中…</Label>}
-      <View style={{ marginStart: "auto", flexDirection: "row", gap: 4, alignItems: "center", opacity: showActions ? 1 : 0 }} pointerEvents={showActions ? "auto" : "none"}>
-        <Button label="更多操作" icon="Ellipsis" iconOnly kind="plain" small disabled={busy}
-          onPress={(event) => { event?.stopPropagation(); onMenu(event ? { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY } : undefined); }} />
-        <Button label={primary.label} icon={primary.icon} small kind="outline" disabled={busy || (primary.kind === "open" && card.kind === "task" && !canOpen(card.task))}
-          onPress={(event) => { event?.stopPropagation(); onAction(primary.kind); }} />
-      </View>
-    </Row>
+    {ui.touch ? <Row style={{ minHeight: tokens.control.touch, flexWrap: "nowrap" }}>{status}{actions}</Row> : <>{status}{actions}</>}
   </Pressable>;
 }
