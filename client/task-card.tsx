@@ -60,9 +60,9 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
         {card.task.repos.length > 2 && <Label muted variant="small">+{card.task.repos.length - 2} 个仓库</Label>}
       </View>}
     {failed && <Label danger variant="small">Paseo 步骤未完成，需要重试</Label>}
-    <Row style={{ minHeight: ui.touch ? 44 : 28, justifyContent: "space-between", flexWrap: "nowrap" }}>
-      <Label variant="small" muted>{busy ? "处理中…" : card.kind === "backlog" ? "草稿" : lane.title}</Label>
-      <View style={{ flexDirection: "row", gap: 4, alignItems: "center", opacity: showActions ? 1 : 0 }} pointerEvents={showActions ? "auto" : "none"}>
+    <Row style={{ minHeight: ui.touch ? 44 : 28, flexWrap: "nowrap" }}>
+      {busy && <Label variant="small" muted>处理中…</Label>}
+      <View style={{ marginStart: "auto", flexDirection: "row", gap: 4, alignItems: "center", opacity: showActions ? 1 : 0 }} pointerEvents={showActions ? "auto" : "none"}>
         <Button label="更多操作" icon="Ellipsis" iconOnly kind="plain" small disabled={busy}
           onPress={(event) => { event?.stopPropagation(); onMenu(event ? { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY } : undefined); }} />
         <Button label={primary.label} icon={primary.icon} small kind="outline" disabled={busy || (primary.kind === "open" && card.kind === "task" && !canOpen(card.task))}

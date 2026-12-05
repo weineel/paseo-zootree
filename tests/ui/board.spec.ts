@@ -10,6 +10,22 @@ test("five lanes keep previously reviewed tasks in progress", async ({ page }) =
   await expect(page.getByRole("button", { name: "标记评审", exact: true })).toHaveCount(0);
 });
 
+test("desktop and phone cards omit repeated stage labels", async ({ page }) => {
+  const stages = /^(草稿|TODO|In Progress|Done|Cancel)$/;
+  const cards = page.getByTestId(/^zootree-(backlog|task)-/);
+  await page.goto("/");
+  await expect(cards).toHaveCount(5);
+  await expect(cards.getByText(stages)).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const lane of ["Backlog", "TODO", "In Progress", "Done", "Cancel"]) {
+    await page.getByRole("tab", { name: `${lane} 1`, exact: true }).click();
+    await expect(cards).toBeVisible();
+    await expect(cards.getByText(stages)).toHaveCount(0);
+    await expect(cards.getByRole("button", { name: "更多操作", exact: true })).toBeVisible();
+  }
+});
+
 test("creation buttons sit in their lanes and restore focus after closing", async ({ page }) => {
   await page.goto("/");
   const backlog = page.getByTestId("zootree-column-backlog").getByRole("button", { name: "新建 Backlog", exact: true });
@@ -156,6 +172,7 @@ test("background completion preserves another draft and remains available in ope
   await page.getByRole("button", { name: "Codex", exact: true }).click();
   await page.getByRole("button", { name: "创建 worktree 并启动会话", exact: true }).click();
   await page.getByRole("button", { name: "先返回任务列表", exact: true }).click();
+  await expect(card.getByText("处理中…", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "新建 Backlog", exact: true }).click();
   await page.getByRole("textbox", { name: "标题", exact: true }).fill("另一份未保存草稿");
   await page.evaluate(() => window.fixture.finishOperation({ state: "ok", workspaceId: "workspace-swift-river", agentId: "agent-swift-river" }));
