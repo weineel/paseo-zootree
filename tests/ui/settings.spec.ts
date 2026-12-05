@@ -58,9 +58,12 @@ test("settings cards align with the host details and repository rows have a comp
   expect(row!.height).toBeLessThanOrEqual(52);
   expect(name!.x - row!.x).toBeGreaterThanOrEqual(12);
 
-  for (const width of [1440, 390]) {
+  const detailsCard = page.getByTestId("fixture-plugin-details-card");
+  for (const { width, inset } of [{ width: 1440, inset: 32 }, { width: 390, inset: 16 }]) {
     await page.setViewportSize({ width, height: 844 });
-    const details = await page.getByTestId("fixture-plugin-details-card").boundingBox();
+    // The host fixture applies its responsive inset after the viewport resize.
+    await expect.poll(async () => (await detailsCard.boundingBox())?.x).toBe(inset);
+    const details = await detailsCard.boundingBox();
     for (const card of ["repository", "skill", "connection"]) {
       const box = await page.getByTestId(`zootree-${card}-settings-card`).boundingBox();
       expect(box!.x).toBeCloseTo(details!.x, 0);
