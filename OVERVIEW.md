@@ -2,6 +2,8 @@ Zootree adds a multi-repository task board to Paseo. Keep drafts in Backlog, sel
 
 The board shows five columns on larger screens and a swipeable lane on phones. You can reopen tasks, revisit operation progress and results, and retry failed Paseo steps after a Zootree operation succeeds. Completion supports squash, rebase or merge, optional pushing, and selecting which repositories to merge. Selecting none completes the task without merging. Cleanup applies to every worktree in the task, including repositories you did not select for merging.
 
+Search titles, workspace names and descriptions across all lanes, and filter by one or more associated repositories. Each lane loads 30 tasks at a time and shows its matching total. These queries require a Zootree daemon advertising `workspace_query`; older daemons retain full-board browsing. Operation logs collect results and diagnostics on the host. Unread errors and warnings appear as a count on the log icon; opening the logs clears only that client's count and keeps the history.
+
 Completing or canceling a task with directory cleanup also removes the Paseo project rooted at that task directory. Shared projects retain their group and other contents; only the task's workspace is archived. Keeping worktrees keeps the Paseo project. Ordinary persisted session history is retained. Project removal requires a host CLI supporting `project delete --home --json` (verified with 0.18.2), targeting the plugin host's daemon home.
 
 Closing a form discards unsent edits immediately. Necessary confirmations use small, centered dialogs, including deleting a saved Backlog draft. Startup checks saved target branches and stops if one is missing, so you can restore the branch or create a new TODO with another target.

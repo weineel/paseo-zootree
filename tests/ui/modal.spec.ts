@@ -54,7 +54,7 @@ for (const width of [1440, 390]) for (const result of confirmations) {
     const job: BoardOperation = { id: "confirm", input: { kind: "open", name: "calm-forest", createdAt: "2026-11-28T00:00:00Z" }, result };
     await page.addInitScript((operation) => { window.fixtureInitialOperations = [operation]; }, job);
     await page.goto("/");
-    await page.getByRole("button", { name: "操作记录", exact: true }).click();
+    await page.getByRole("button", { name: "操作日志", exact: true }).click();
     await page.getByRole("button", { name: "查看确认", exact: true }).click();
     const panel = await page.getByTestId("zootree-form-panel").boundingBox();
     expect(panel!.width).toBeLessThanOrEqual(Math.min(480, width - 32));
@@ -72,7 +72,7 @@ test("a long confirmation scrolls within the small dialog and keeps its buttons 
     result: { state: "preview", lines: Array.from({ length: 60 }, (_, i) => `覆盖仓库 repo-${i} 中的文件`) } };
   await page.addInitScript((operation) => { window.fixtureInitialOperations = [operation]; }, job);
   await page.goto("/");
-  await page.getByRole("button", { name: "操作记录", exact: true }).click();
+  await page.getByRole("button", { name: "操作日志", exact: true }).click();
   await page.getByRole("button", { name: "查看确认", exact: true }).click();
   const panel = await page.getByTestId("zootree-form-panel").boundingBox();
   expect(panel!.height).toBeLessThanOrEqual(718);

@@ -6,7 +6,7 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { branchSwitch, cancelChange, cleanupOperation, cleanupProcess, detail, repo, workspace, type Diagnostics } from "../shared/rpc.ts";
+import { branchSwitch, cancelChange, cleanupOperation, cleanupProcess, detail, repo, workspace, type BoardFilter, type Diagnostics, type Workspace } from "../shared/rpc.ts";
 
 export const exec = promisify(execFile);
 const minimum = "0.2.3";
@@ -25,6 +25,11 @@ const discovery = z.object({ endpoint: z.string(), token: z.string(), protocol_v
 type Endpoint = z.infer<typeof discovery>;
 type Connection = Endpoint & { capabilities: string[]; startedAt: string };
 export type Operation = z.infer<typeof operation>;
+export type WorkspaceQuery = BoardFilter & { status: Workspace["status"]; limit: number; cursor?: string };
+const workspacePage = z.object({
+  items: z.array(workspace), total: z.number().int().nonnegative(), next_cursor: z.string().nullable(), has_more: z.boolean(),
+});
+export type WorkspacePage = z.infer<typeof workspacePage>;
 const forwardedEnv = ["PATH", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "ZELLIJ", "ZELLIJ_SESSION_NAME", "HERDR_ENV", "HERDR_SOCKET_PATH"];
 export class OperationPending extends Error {
   constructor(readonly id: string, detail: string) { super(detail); }
@@ -90,6 +95,15 @@ export class Zootree {
 
   async list() {
     return z.array(workspace).parse(await this.read("/workspaces?status=pending,in_progress,done,canceled"));
+  }
+
+  async queryWorkspaces(input: WorkspaceQuery): Promise<WorkspacePage> {
+    const query = new URLSearchParams({ status: input.status, limit: String(input.limit) });
+    for (const name of input.repos) query.append("repo", name);
+    if (input.keyword.trim()) query.set("keyword", input.keyword.trim());
+    if (input.unassigned) query.set("unassigned", "true");
+    if (input.cursor) query.set("cursor", input.cursor);
+    return workspacePage.parse(await this.read(`/workspace-query?${query}`));
   }
 
   async repos() {

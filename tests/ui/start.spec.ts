@@ -45,7 +45,7 @@ test("provider selection replaces a profile and prompt can be restored but not l
   expect(await page.evaluate(() => window.fixture.actions[0])).not.toHaveProperty("profileId");
 });
 
-test("a project naming warning is shown while the started session opens", async ({ page }) => {
+test("a project naming warning is recorded while the started session opens", async ({ page }) => {
   await page.goto("/");
   const warning = "设置 Paseo 项目名失败。 CLI 暂不可用";
   await page.evaluate((message) => { window.fixture.launchFixture.projectNameWarning = message; }, warning);
@@ -53,7 +53,11 @@ test("a project naming warning is shown while the started session opens", async 
   await page.getByRole("button", { name: "Codex", exact: true }).click();
   await page.getByRole("button", { name: "创建 worktree 并启动会话", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.fixture.navigations)).toEqual(["agent-swift-river"]);
+  await expect(page.getByTestId("zootree-operations-count")).toHaveText("1");
+  await page.getByRole("button", { name: "操作日志", exact: true }).click();
   await expect(page.getByText(warning, { exact: true })).toBeVisible();
+  await expect(page.getByTestId(/^zootree-operation-/)).toHaveAttribute("data-severity", "warning");
+  await expect(page.getByTestId("zootree-operations-count")).toHaveCount(0);
 });
 
 test("late task details preserve a prompt already edited by the user", async ({ page }) => {

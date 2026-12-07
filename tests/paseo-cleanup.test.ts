@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, realpath, rm, symlink, unlink, writeFile } from "node:f
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import type { Workspace } from "../shared/rpc.ts";
+import { boardQueryRpc, type Workspace } from "../shared/rpc.ts";
 import { BoardService } from "../server/board.ts";
 import { State } from "../server/state.ts";
 import { Zootree } from "../server/zootree.ts";
@@ -207,6 +207,18 @@ test("a recorded old cancellation resumes in Zootree and reports the backup befo
   const board = await f.board.snapshot();
   assert.equal(board.workspaces[0].cleanup_pending, "cancel");
   assert.equal(board.operations[0].result?.state === "error" && board.operations[0].result.cleanup, "cancel");
+  t.mock.method(f.zootree, "queryWorkspaces", async () => ({ items: [], total: 0, next_cursor: null, has_more: false }));
+  const request = boardQueryRpc.input.parse({ clientId: "desktop", filter: { keyword: "unrelated", repos: [], unassigned: false } });
+  const filtered = await f.board.query(request);
+  assert.deepEqual(filtered.workspaces, []);
+  assert.equal(filtered.operations[0].result?.state === "error" && filtered.operations[0].result.cleanup, "cancel");
+  assert.equal(filtered.operations[0].canContinueCleanup, true);
+  const createdAt = f.task.created_at;
+  f.task.created_at = "2030-01-01T00:00:00Z";
+  assert.equal((await f.board.query(request)).operations[0].canContinueCleanup, false);
+  f.task.created_at = createdAt; f.task.status = "canceled";
+  assert.equal((await f.board.query(request)).operations[0].canContinueCleanup, false);
+  f.task.status = "in_progress";
   const result = await f.board.act({ ...input, continueCleanup: id }, f.paseo);
   assert.deepEqual(result, { state: "ok", warnings: [`备份路径：${f.root}/saved/app`] });
   assert.deepEqual(f.controls.removed, ["project-1"]);

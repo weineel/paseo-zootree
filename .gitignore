@@ -1,6 +1,8 @@
-node_modules/
+node_modules
 .DS_Store
 test-results/
 playwright-report/
 .cache/
 .tmp/
+# Approved design prototype is archived in ec14e6c; keep local previews out of the app tree.
+/docs/prototypes/

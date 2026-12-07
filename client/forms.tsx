@@ -1,8 +1,9 @@
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { View } from "react-native";
 import { detailRpc, sameRepoSelection, taskPrompt, type Action, type Board } from "../shared/rpc.ts";
+import { LogHost, useLogMessage } from "./board-logs.ts";
 import { tokens } from "./design-system.ts";
 import { RepositoryPicker, repoChoice } from "./repository-picker.tsx";
 import { Button, Field, FormFrame, Glyph, Label, Note, Row, Toggle, useInitialFocus } from "./ui.tsx";
@@ -50,7 +51,7 @@ export function StartForm({ task, hostId, busy, submit }: FormProps & { task: Ta
   const [provider, setProvider] = useState("");
   const [profileId, setProfileId] = useState("");
   const [prompt, setPrompt] = useState<string | null>(null);
-  const { data, error, isPending, refetch } = useQuery({
+  const { data, error, isPending, refetch, status } = useQuery({
     queryKey: ["zootree", "providers", hostId], queryFn: () => paseo.providers.listAvailable(),
   });
   const profiles = useQuery({
@@ -59,6 +60,9 @@ export function StartForm({ task, hostId, busy, submit }: FormProps & { task: Ta
   const detail = useQuery({
     queryKey: ["zootree", "detail", hostId, task.name, task.created_at], queryFn: () => getDetail({ name: task.name }),
   });
+  useLogMessage(hostId, "client-provider", "available", "读取 provider 失败", error?.message ?? data?.error, status);
+  useLogMessage(hostId, "client-profile", "profiles", "读取 Agent profiles 失败", profiles.error?.message, profiles.status);
+  useLogMessage(hostId, "client-detail", `${task.created_at}:${task.name}`, "读取任务描述失败", detail.error?.message, detail.status);
   const defaultPrompt = detail.data ? taskPrompt(detail.data) : task.title;
   const value = prompt ?? defaultPrompt;
   const available = data?.providers.filter((provider) => provider.available) ?? [];
@@ -160,8 +164,10 @@ export function ReopenForm({ task, busy, submit }: FormProps & { task: Task }) {
 }
 
 export function Detail({ task }: { task: Task }) {
+  const hostId = useContext(LogHost);
   const detail = useRpc(detailRpc);
-  const { data, error, isPending } = useQuery({ queryKey: ["zootree", "detail", task.name, task.created_at], queryFn: () => detail({ name: task.name }) });
+  const { data, error, isPending, status } = useQuery({ queryKey: ["zootree", "detail", hostId, task.name, task.created_at], queryFn: () => detail({ name: task.name }) });
+  useLogMessage(hostId, "client-detail", `${task.created_at}:${task.name}`, "读取任务描述失败", error?.message, status);
   return <View style={{ gap: 20 }}>
     <View style={{ gap: 8 }}><Label bold>描述</Label>
       {error ? <Note danger>{error.message}</Note> : <Label selectable muted={!data?.description}>{isPending ? "正在读取详情…" : data?.description || "暂无描述"}</Label>}

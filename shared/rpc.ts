@@ -103,6 +103,50 @@ export const boardRpc = defineRpc({
     repos: z.array(repo.extend({ blockedBy: z.array(z.string()).optional() })),
     reposError: z.string().nullable(), operations: z.array(boardOperation) }),
 });
+export const laneIds = ["backlog", "pending", "in_progress", "done", "canceled"] as const;
+export const laneId = z.enum(laneIds);
+export const boardFilter = z.object({ keyword: z.string(), repos: z.array(name), unassigned: z.boolean() });
+const laneLimit = z.number().int().positive().default(30);
+export const boardLimits = z.object({
+  backlog: laneLimit, pending: laneLimit, in_progress: laneLimit, done: laneLimit, canceled: laneLimit,
+});
+export const boardQueryRequest = z.object({
+  clientId: z.string().trim().min(1), filter: boardFilter,
+  limits: boardLimits.default({ backlog: 30, pending: 30, in_progress: 30, done: 30, canceled: 30 }),
+});
+export const boardLog = z.object({
+  id: z.string().uuid(), sequence: z.number().int().nonnegative(), createdAt: z.string(),
+  severity: z.enum(["info", "success", "warning", "error"]), source: z.string(),
+  title: z.string(), message: z.string(), operationRecordId: z.string().uuid().optional(),
+});
+export const logReport = z.object({
+  source: z.string().trim().min(1), key: z.string().min(1), severity: boardLog.shape.severity,
+  // Omitted: an event. true: a continuous diagnosis. false: that diagnosis recovered.
+  title: z.string(), message: z.string(), active: z.boolean().optional(),
+  readByClientId: z.string().trim().min(1).optional(),
+});
+const lanePage = z.object({ total: z.number().int().nonnegative(), hasMore: z.boolean() });
+export const boardQueryRpc = defineRpc({
+  name: "board.query", input: boardQueryRequest,
+  output: boardRpc.output.extend({
+    operations: z.array(boardOperation.extend({ canContinueCleanup: z.boolean().optional() })),
+    querySupported: z.boolean().nullable(), pages: z.record(laneId, lanePage),
+    filterRepos: z.array(z.object({ name, registered: z.boolean() })),
+    logs: z.array(boardLog), unreadExceptions: z.number().int().nonnegative(), logSequence: z.number().int().nonnegative(),
+  }),
+});
+export const readLogsRpc = defineRpc({
+  name: "board.logs.read", input: z.object({ clientId: z.string().trim().min(1), throughSequence: z.number().int().nonnegative() }),
+  output: z.object({}),
+});
+export const reportLogRpc = defineRpc({ name: "board.logs.report", input: logReport, output: z.object({}) });
+export type LaneId = z.infer<typeof laneId>;
+export type BoardFilter = z.infer<typeof boardFilter>;
+export type BoardLimits = z.infer<typeof boardLimits>;
+export type BoardQueryRequest = z.infer<typeof boardQueryRequest>;
+export type BoardQuery = z.infer<typeof boardQueryRpc.output>;
+export type BoardLog = z.infer<typeof boardLog>;
+export type LogReport = z.infer<typeof logReport>;
 export const repoManageRpc = defineRpc({
   name: "repo.manage",
   input: z.discriminatedUnion("kind", [

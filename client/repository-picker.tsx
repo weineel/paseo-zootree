@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { Pressable, View, type ViewStyle } from "react-native";
 import { branchesRpc, inspectRepoRpc, type Board, type RegisteredSelection } from "../shared/rpc.ts";
+import { useLogMessage } from "./board-logs.ts";
 import { tokens } from "./design-system.ts";
 import { directoryName, RepositoryFields, useRepositoryInput } from "./repository-fields.tsx";
 import { Button, Field, Glyph, Label, Note, Row, useColors, useUi } from "./ui.tsx";
@@ -57,7 +58,7 @@ export function RepositoryPicker({ hostId, repos, reposError, busy, choices, set
 
   async function add(source: RepoSource) {
     if (!("pending" in source)) {
-      await cache.invalidateQueries({ queryKey: ["zootree", "board", hostId] });
+      await cache.invalidateQueries({ queryKey: ["zootree", "board-query", hostId] });
     }
     check(source);
     setSearch("");
@@ -79,7 +80,7 @@ export function RepositoryPicker({ hostId, repos, reposError, busy, choices, set
       <Button label="添加仓库" icon="Plus" small disabled={busy || adding} onPress={() => setAdding(true)} />
     </Row>
     <Label muted variant="small">勾选仓库后默认使用当前分支，也可改选其他本地分支。</Label>
-    {adding && <AddRepository onAdd={add} onClose={() => setAdding(false)} />}
+    {adding && <AddRepository hostId={hostId} onAdd={add} onClose={() => setAdding(false)} />}
     {reposError && <Note danger>{reposError}</Note>}
     {rows.length > 0 && <>
       <Field label="搜索仓库" value={search} onChange={setSearch} />
@@ -94,7 +95,7 @@ export function RepositoryPicker({ hostId, repos, reposError, busy, choices, set
   </View>;
 }
 
-function AddRepository({ onAdd, onClose }: { onAdd: (source: RepoSource) => Promise<void>; onClose: () => void }) {
+function AddRepository({ hostId, onAdd, onClose }: { hostId: string; onAdd: (source: RepoSource) => Promise<void>; onClose: () => void }) {
   const inspect = useRpc(inspectRepoRpc);
   const input = useRepositoryInput();
   const path = input.path.trim();
@@ -108,6 +109,7 @@ function AddRepository({ onAdd, onClose }: { onAdd: (source: RepoSource) => Prom
     onSuccess: onAdd,
   });
 
+  useLogMessage(hostId, "client-repo-inspect", path, "读取仓库失败", request.error?.message !== input.error ? request.error?.message : null, request.status);
   return <View style={{ gap: tokens.space.sm }}>
     <RepositoryFields input={input} busy={request.isPending} />
     {request.error && request.error.message !== input.error && <Note danger>{request.error.message}</Note>}
@@ -130,12 +132,13 @@ function RepoPicker({ source, name, hostId, selected, select, update, pending, m
   const focusStyle = (id: string): ViewStyle => ui.platform === "web" ? {
     cursor: "pointer", outlineStyle: "solid", outlineColor: c.foregroundMuted, outlineWidth: focused === id ? 1 : 0, outlineOffset: 2,
   } : {};
-  const { data, error, isPending, isFetching, refetch } = useQuery({
+  const { data, error, isPending, isFetching, refetch, status } = useQuery({
     queryKey: ["zootree", "branches", hostId, "pending" in source ? null : source.name, source.path],
     queryFn: () => getBranches("pending" in source ? { path: source.path } : { name: source.name }),
     enabled: !!selected && !missing, staleTime: 0, refetchOnWindowFocus: false,
   });
   const fetchError = error?.message ?? data?.error;
+  useLogMessage(hostId, "client-branches", source.path, "读取仓库分支失败", fetchError, status);
   useEffect(() => {
     if (!selected) return;
     if (missing || fetchError || isFetching) {

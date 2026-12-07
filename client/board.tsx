@@ -2,11 +2,13 @@ import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { BackHandler, Keyboard, View } from "react-native";
-import { actionRpc, boardRpc, dismissOperationRpc, stopOperationRpc, draftIdRpc, type Action, type Board, type BoardOperation } from "../shared/rpc.ts";
+import { actionRpc, boardQueryRpc, readLogsRpc, dismissOperationRpc, stopOperationRpc, draftIdRpc, type Action, type BoardQuery, type BoardFilter, type BoardOperation } from "../shared/rpc.ts";
 import { CancelForm, DoneForm, DraftForm, ReopenForm, StartForm, workspaceTarget } from "./forms.tsx";
-import { confirmedRequest, isOperationConfirmation, type Backlog, type Card, type Confirmation, type Task } from "./layout-model.ts";
+import { boardSession, confirmedRequest, isOperationConfirmation, type Backlog, type Card, type Confirmation, type Task } from "./layout-model.ts";
 import { BoardView, type CardAction } from "./board-view.tsx";
 import { Button, FormFrame, FormModal, Label, Note, Surface, useColors, useInitialFocus } from "./ui.tsx";
+import { boardClientId, emptyFilter, initialLimits, querySession } from "./board-query-state.ts";
+import { LogHost, useBoardLogReporter } from "./board-logs.ts";
 import { webDocument, type KeyInput } from "./web.ts";
 
 export type Dialog =
@@ -16,25 +18,60 @@ export type Dialog =
 type Intent = { navigate: boolean; handled: boolean; epoch: number };
 
 export function BoardScreen(props: PluginScreenProps & { openSettings: () => void }) {
-  return <Surface theme={props.theme} layout={props.layout}><BoardContent key={props.host.id} {...props} /></Surface>;
+  return <Surface theme={props.theme} layout={props.layout}><LogHost.Provider value={props.host.id}><BoardContent key={props.host.id} {...props} /></LogHost.Provider></Surface>;
 }
 
 function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { openSettings: () => void }) {
-  const read = useRpc(boardRpc), act = useRpc(actionRpc), newDraft = useRpc(draftIdRpc);
+  const read = useRpc(boardQueryRpc), markRead = useRpc(readLogsRpc), act = useRpc(actionRpc), newDraft = useRpc(draftIdRpc);
   const dismiss = useRpc(dismissOperationRpc), stop = useRpc(stopOperationRpc);
   const cache = useQueryClient();
-  const key = ["zootree", "board", host.id];
-  const query = useQuery({ queryKey: key, queryFn: () => read({}),
+  const session = querySession(host.id), clientId = boardClientId();
+  const [filter, setFilter] = useState(session.filter), [limits, setLimits] = useState(session.limits);
+  const [applied, setApplied] = useState(session.filter), [filterEpoch, setFilterEpoch] = useState(0);
+  const logs = useBoardLogReporter(host.id);
+  const key = ["zootree", "board-query", host.id, clientId, applied, limits];
+  const query = useQuery({ queryKey: key, queryFn: () => read({ clientId, filter: applied, limits }),
+    placeholderData: (previous) => previous,
     refetchInterval: (current) => current.state.data?.operations.some((entry) => !entry.result) ? 700 : 3000 });
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [deleteRequest, setDeleteRequest] = useState<Extract<Action, { kind: "delete-backlog" }> | null>(null);
   const [operationView, setOperationView] = useState<string | null>(null);
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [busy, setBusy] = useState(false), [restore, setRestore] = useState(0);
-  const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const pending = useRef(false), intents = useRef(new Map<string, Intent>()), viewEpoch = useRef(0);
   const currentView = useRef(operationView); currentView.current = operationView;
-  const board = query.data;
+  const displayKey = JSON.stringify({ filter: applied, limits });
+  const received = query.data;
+  if (received?.querySupported === true && !received.diagnostics.error && !query.isPlaceholderData) session.lastDisplay = { key: displayKey, board: received };
+  const previous = session.lastDisplay?.key === displayKey ? session.lastDisplay.board : undefined;
+  // A failed read cannot erase the last matching page or its reading position.
+  const board = received && !query.isPlaceholderData && received.querySupported !== false && received.diagnostics.error && previous
+    ? { ...received, backlog: previous.backlog, workspaces: previous.workspaces, pages: previous.pages, filterRepos: previous.filterRepos }
+    : received;
+  const filterChange = (next: BoardFilter) => { session.filter = next; session.limits = initialLimits(); setFilter(next); };
+  useEffect(() => {
+    if (filter === applied) return;
+    const timer = setTimeout(() => { session.filter = filter; session.limits = initialLimits(); setLimits(session.limits); setApplied(filter); boardSession(host.id).scroll = {}; setFilterEpoch((value) => value + 1); }, 200);
+    return () => clearTimeout(timer);
+  }, [filter]);
+  useEffect(() => {
+    if (board?.querySupported === false && (filter.keyword || filter.repos.length || filter.unassigned)) filterChange(emptyFilter());
+  }, [board?.querySupported]);
+  useEffect(() => {
+    if (query.error) void logs.publish({ source: "client-query", key: "board", severity: "error", title: "读取看板失败", message: query.error.message, active: true });
+    else if (query.isSuccess && !query.isFetching && !query.isPlaceholderData) void logs.publish({ source: "client-query", key: "board", severity: "error", title: "读取看板失败", message: "", active: false });
+  }, [query.error, query.isSuccess, query.isFetching, query.isPlaceholderData]);
+  useEffect(() => { if (recordsOpen && !dialog && !operationView) logs.acknowledge(); }, [recordsOpen, dialog, operationView, logs.logs.length]);
+  useEffect(() => { if (query.isSuccess) void logs.retry(); }, [query.dataUpdatedAt]);
+  const readThrough = useRef(-1);
+  useEffect(() => {
+    if (!recordsOpen || dialog || operationView || !board || readThrough.current >= board.logSequence) return;
+    const sequence = board.logSequence; readThrough.current = sequence; logs.acknowledge();
+    cache.setQueryData<BoardQuery>(key, (value) => value ? { ...value, unreadExceptions: 0 } : value);
+    void markRead({ clientId, throughSequence: sequence }).then(() => cache.invalidateQueries({ queryKey: ["zootree", "board-query", host.id] }))
+      .catch((value: unknown) => { readThrough.current = -1; void logs.publish({ source: "client-log", key: "read", severity: "error", title: "标记日志已查看失败", message: value instanceof Error ? value.message : String(value) }); });
+  }, [recordsOpen, dialog, operationView, board?.logSequence]);
   const job = board?.operations.find((entry) => entry.id === operationView);
   const confirmation: Confirmation | null = job && isOperationConfirmation(job.result)
     ? { id: job.id, request: job.input, result: job.result } : null;
@@ -42,7 +79,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   const operate = async (fn: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true; setBusy(true); setError(null);
-    try { await fn(); } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
+    try { await fn(); } catch (error) { const message = error instanceof Error ? error.message : String(error); setError(message); void logs.publish({ source: "client-action", key: `${Date.now()}`, severity: "error", title: "操作请求失败", message }); }
     finally { pending.current = false; setBusy(false); }
   };
   const close = () => {
@@ -71,7 +108,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   const openDialog = (next: Dialog) => {
     viewEpoch.current++;
     setRecordsOpen(false);
-    setError(null); setNotice(null); setDeleteRequest(null); setOperationView(null); setDialog(next);
+    setError(null); setDeleteRequest(null); setOperationView(null); setDialog(next);
   };
   const createDraft = (item?: Backlog) => void operate(async () => {
     const epoch = viewEpoch.current;
@@ -89,7 +126,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
       const sameView = viewEpoch.current === epoch;
       intents.current.set(result.id, { navigate: sameView && (request.kind === "open" || request.kind === "retry" || foreground), handled: false, epoch });
       if (foreground && sameView) setOperationView(result.id);
-      cache.setQueryData<Board>(key, (data) => data ? { ...data, operations: [...data.operations.filter((entry) => entry.id !== result.id && entry.id !== dismissId), result] } : data);
+      cache.setQueryData<BoardQuery>(key, (data) => data ? { ...data, operations: [...data.operations.filter((entry) => entry.id !== result.id && entry.id !== dismissId), result] } : data);
       await query.refetch();
     } catch (error) {
       if (foreground && viewEpoch.current === epoch) setOperationView(null);
@@ -105,12 +142,11 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
         const shouldNavigate = intent.navigate && intent.epoch === viewEpoch.current;
         if (shouldNavigate) setRecordsOpen(false);
         if (currentView.current === entry.id) close();
-        setNotice(result.warnings?.join("\n") || "操作已完成。");
         if (shouldNavigate && navigation) {
           if (result.agentId) navigation.openAgent({ agentId: result.agentId, serverId: host.id });
           else if (result.workspaceId) navigation.openWorkspace({ workspaceId: result.workspaceId, serverId: host.id });
         }
-      } else if (result.state === "observed") setNotice(result.message);
+      }
     }
   }, [board?.operations]);
 
@@ -123,10 +159,10 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     else if (kind === "start" || kind === "done" || kind === "cancel" || kind === "reopen" || kind === "delete") openDialog({ type: kind, task: card.task });
   };
   const requestStop = (id: string) => void operate(async () => {
-    await stop({ id }); setNotice("已请求停止，正在等待 Zootree 的最终结果。"); await query.refetch();
+    await stop({ id }); await logs.publish({ source: "client-stop", key: id, severity: "info", title: "已请求停止", message: "已请求停止，正在等待 Zootree 的最终结果。" }); await query.refetch();
   });
   const showResult = (entry: BoardOperation) => { viewEpoch.current++; setError(null); setOperationView(entry.id); setDialog(null); };
-  const changeRecords = (open: boolean) => { viewEpoch.current++; setRecordsOpen(open); };
+  const changeRecords = (open: boolean) => { viewEpoch.current++; if (open) logs.acknowledge(); setRecordsOpen(open); };
   const returnToForm = () => {
     if (dialog?.type === "create" || dialog?.type === "backlog") {
       void cache.invalidateQueries({ queryKey: ["zootree", "branches", host.id] });
@@ -145,7 +181,9 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   } };
   return <>
     <BoardView host={host} board={board} loading={query.isPending} refreshing={query.isFetching} busy={busy} blocked={!!dialog || !!operationView}
-      error={error ?? query.error?.message ?? null} notice={notice} restoreFocus={restore}
+      restoreFocus={restore} filter={filter} onFilterChange={filterChange} filterEpoch={filterEpoch}
+      onLoadMore={(lane) => { session.limits = { ...limits, [lane]: limits[lane] + 30 }; setLimits(session.limits); }}
+      logs={[...logs.logs, ...(board?.logs ?? [])]} unreadExceptions={(board?.unreadExceptions ?? 0) + logs.unread}
       recordsOpen={recordsOpen} onRecordsOpenChange={changeRecords}
       onRefresh={() => void query.refetch()} onSettings={openSettings} onNewBacklog={() => openDialog({ type: "backlog" })}
       onNewTask={() => createDraft()} onAction={action} onResult={showResult} onStop={requestStop} />
@@ -168,11 +206,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
         {operationView && (confirmation ? <ConfirmationView value={confirmation} busy={busy}
           onExit={requestClose} onConfirm={() => { const next = confirmedRequest(confirmation); if (next) submit(next, confirmation.id); }} />
           : <OperationView job={job} busy={busy} returnToRecords={recordsOpen} onClose={close} onStop={() => requestStop(operationView)}
-            onContinueCleanup={job?.result?.state === "error" && job.result.cleanup === job.input.kind
-              && board?.workspaces.some((task) => "name" in job.input && task.name === job.input.name
-                && task.created_at === job.input.createdAt && task.status === "in_progress"
-                && (job.result?.state !== "error" || (job.result.cleanupId
-                  ? job.result.cleanupId === task.cleanup_pending_id : task.cleanup_pending === job.result.cleanup))) ? continueCleanup : undefined}
+            onContinueCleanup={job?.canContinueCleanup ? continueCleanup : undefined}
             onBack={dialog && job?.result?.state === "error" ? returnToForm : undefined} />)}
     </FormModal>
   </>;
@@ -186,7 +220,7 @@ function OperationView({ job, busy, returnToRecords, onClose, onStop, onBack, on
     {onContinueCleanup && <Button label="继续清理" primary disabled={busy} onPress={onContinueCleanup} />}
     {onBack && <Button label="返回表单" onPress={onBack} />}
     {!result && job?.operationId && <Button label="请求停止" icon="Square" danger disabled={busy} onPress={onStop} />}
-    <Button label={returnToRecords ? "返回操作记录" : result ? "返回任务列表" : "先返回任务列表"} primary onPress={onClose} />
+    <Button label={returnToRecords ? "返回操作日志" : result ? "返回任务列表" : "先返回任务列表"} primary onPress={onClose} />
   </>}>
     <Label bold variant="lg">{!result ? "操作进行中" : result.state === "error" ? "操作未完成" : "操作结果"}</Label>
     {job && "name" in job.input && <Label mono muted>{job.input.name}</Label>}

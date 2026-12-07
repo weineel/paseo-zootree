@@ -1,55 +1,29 @@
 import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { BackHandler, Pressable, View, type ScrollView as NativeScrollView } from "react-native";
-import type { Action, BoardOperation } from "../shared/rpc.ts";
+import type { BoardLog, BoardOperation } from "../shared/rpc.ts";
 import { isOperationConfirmation } from "./layout-model.ts";
 import { tokens } from "./design-system.ts";
 import { Button, Glyph, Label, ModalScope, Row, useColors, useModalDismiss, useModalScope, usePalette, useUi } from "./ui.tsx";
 import { focusView, useDialogFocus } from "./web.ts";
 
-const actionLabels: Record<Action["kind"], string> = {
-  "save-backlog": "保存 Backlog", "delete-backlog": "删除 Backlog", create: "创建 TODO", review: "更新任务标记",
-  start: "启动任务", open: "打开工作区", retry: "重试 Paseo 步骤", done: "完成任务", cancel: "取消任务", delete: "删除取消任务", reopen: "重开任务",
-};
 const needsConfirmation = (job: BoardOperation) => isOperationConfirmation(job.result);
 
-/** Only failures observed after the first board read produce an unread alert. */
-export function useOperationAlerts(operations: BoardOperation[] | undefined, reading: boolean) {
-  const previous = useRef<Map<string, string> | null>(null);
-  const [unread, setUnread] = useState<string[]>([]);
-  useEffect(() => {
-    if (!operations) return;
-    const before = previous.current;
-    const failed = before ? operations.filter((job) => job.result?.state === "error" && before.get(job.id) !== "error").map((job) => job.id) : [];
-    previous.current = new Map(operations.map((job) => [job.id, job.result?.state ?? "running"]));
-    setUnread((current) => {
-      const next = reading ? [] : [...current.filter((id) => operations.some((job) => job.id === id && job.result?.state === "error")), ...failed];
-      return current.length === next.length && current.every((id, index) => id === next[index]) ? current : next;
-    });
-  }, [operations, reading]);
-  return { running: operations?.filter((job) => !job.result).length ?? 0,
-    confirmation: operations?.some(needsConfirmation) ?? false, failed: unread.length > 0 };
-}
-
-export function OperationRecordsButton({ alerts, elementRef, onPress }: {
-  alerts: ReturnType<typeof useOperationAlerts>; elementRef: RefObject<View | null>; onPress: () => void;
+export function OperationRecordsButton({ unread, elementRef, onPress }: {
+  unread: number; elementRef: RefObject<View | null>; onPress: () => void;
 }) {
   const c = useColors();
   return <View style={{ position: "relative" }}>
-    <Button testID="zootree-operations-trigger" elementRef={elementRef} label="操作记录" icon="History" iconOnly kind="plain" onPress={onPress} />
-    {!!alerts.running && <View pointerEvents="none" testID="zootree-operations-count" accessible accessibilityLabel={`${alerts.running} 个操作处理中`}
-      style={{ position: "absolute", top: -3, right: -4, minWidth: 16, paddingHorizontal: 3, borderRadius: 8, alignItems: "center", backgroundColor: c.accent }}>
-      <Label size={10} bold style={{ color: c.accentForeground }}>{alerts.running > 99 ? "99+" : alerts.running}</Label>
+    <Button testID="zootree-operations-trigger" elementRef={elementRef} label="操作日志" icon="History" iconOnly danger={unread > 0} kind="plain" onPress={onPress} />
+    {unread > 0 && <View pointerEvents="none" testID="zootree-operations-count" accessible accessibilityLabel={`${unread} 条未查看异常`}
+      style={{ position: "absolute", top: -3, right: -4, minWidth: 16, paddingHorizontal: 3, borderRadius: 8, alignItems: "center", backgroundColor: c.statusDanger }}>
+      <Label size={10} bold style={{ color: c.accentForeground }}>{unread > 99 ? "99+" : unread}</Label>
     </View>}
-    {(alerts.confirmation || alerts.failed) && <View pointerEvents="none" testID="zootree-operations-alert" accessible
-      accessibilityLabel={[alerts.confirmation && "有操作需要确认", alerts.failed && "有新的失败操作"].filter(Boolean).join("，")}
-      style={{ position: "absolute", bottom: 1, right: 1, width: 8, height: 8, borderRadius: 4,
-        backgroundColor: alerts.failed ? c.statusDanger : c.statusWarning, borderWidth: 1, borderColor: c.surface0 }} />}
   </View>;
 }
 
-export function OperationRecords({ operations, busy, anchor, screen, screenWidth, scroll, onClose, onResult, onStop }: {
-  operations: BoardOperation[]; busy: boolean; anchor: RefObject<View | null>; screen: RefObject<View | null>; scroll: RefObject<number>;
+export function OperationRecords({ operations, logs, busy, anchor, screen, screenWidth, scroll, onClose, onResult, onStop }: {
+  operations: BoardOperation[]; logs: BoardLog[]; busy: boolean; anchor: RefObject<View | null>; screen: RefObject<View | null>; scroll: RefObject<number>;
   screenWidth: number;
   onClose: () => void; onResult: (job: BoardOperation) => void; onStop: (id: string) => void;
 }) {
@@ -89,14 +63,15 @@ export function OperationRecords({ operations, busy, anchor, screen, screenWidth
       });
     });
   }, [ui.compact, ui.height, screenWidth, anchor, screen]);
-  const recent = [...operations].reverse();
-  const prioritized = [...recent.filter((job) => !job.result || needsConfirmation(job)), ...recent.filter((job) => job.result && !needsConfirmation(job))];
-  const content = <View ref={root} testID="zootree-operations" role={ui.compact ? undefined : "dialog"} accessibilityLabel="操作记录"
+  const jobs = new Map(operations.map((job) => [job.id, job]));
+  const active = (entry: BoardLog) => { const job = entry.operationRecordId ? jobs.get(entry.operationRecordId) : undefined; return !!job && (!job.result || needsConfirmation(job)); };
+  const prioritized = [...logs.filter(active), ...logs.filter((entry) => !active(entry))];
+  const content = <View ref={root} testID="zootree-operations" role={ui.compact ? undefined : "dialog"} accessibilityLabel="操作日志"
     accessibilityViewIsModal aria-modal={ui.compact ? undefined : true} style={{ flex: 1, minHeight: 0 }}>
     <Row style={{ padding: 12, borderBottomWidth: .5, borderColor: c.border, justifyContent: "space-between", flexWrap: "nowrap" }}>
-      {ui.compact ? <Label muted variant="small">共 {operations.length} 条记录</Label>
-        : <Label bold>操作记录 <Label muted variant="small">{operations.length}</Label></Label>}
-      {!ui.compact && <Button elementRef={closeButton} label="关闭操作记录" icon="X" iconOnly kind="plain" onPress={onClose} />}
+      {ui.compact ? <Label muted variant="small">共 {logs.length} 条记录</Label>
+        : <Label bold>操作日志 <Label muted variant="small">{logs.length}</Label></Label>}
+      {!ui.compact && <Button elementRef={closeButton} label="关闭操作日志" icon="X" iconOnly kind="plain" onPress={onClose} />}
     </Row>
     <ScrollView ref={list} testID="zootree-operations-list" style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 12, gap: 8 }}
       onLayout={(event) => { if (lifecycle.active) { viewportReady.current = event.nativeEvent.layout.height > 0; restoreScroll(); } }}
@@ -107,30 +82,35 @@ export function OperationRecords({ operations, busy, anchor, screen, screenWidth
         if (restored.current) scroll.current = event.nativeEvent.contentOffset.y;
         ui.hideHint();
       }} scrollEventThrottle={16}>
-      {!prioritized.length && <View style={{ padding: 24, alignItems: "center" }}><Label muted>暂无操作记录</Label></View>}
-      {prioritized.map((job) => {
-        const confirmation = needsConfirmation(job), failed = job.result?.state === "error";
-        const status = !job.result ? "处理中" : confirmation ? "需要确认" : failed ? "未完成" : "已结束";
-        return <View key={job.id} testID={`zootree-operation-${job.id}`} style={{ gap: 8, padding: 12,
-          borderWidth: .5, borderColor: failed ? look.failedBorder : c.border, borderRadius: tokens.radius.card, backgroundColor: failed ? look.failed : look.card }}>
+      {!prioritized.length && <View style={{ padding: 24, alignItems: "center" }}><Label muted>暂无操作日志</Label></View>}
+      {prioritized.map((entry) => {
+        const job = entry.operationRecordId ? jobs.get(entry.operationRecordId) : undefined;
+        const confirmation = job && needsConfirmation(job), failed = entry.severity === "error", warning = entry.severity === "warning";
+        const color = failed ? c.statusDanger : warning ? c.statusWarning : c.foregroundMuted;
+        const status = job ? !job.result ? "处理中" : confirmation ? "需要确认" : job.result.state === "error" ? "未完成" : "已结束" : warning ? "警告" : failed ? "错误" : "";
+        return <View key={entry.id} testID={job ? `zootree-operation-${job.id}` : `zootree-log-${entry.id}`}
+          {...(ui.platform === "web" ? { dataSet: { severity: entry.severity } } : {})}
+          style={{ gap: 8, padding: 12, borderWidth: .5, borderColor: failed ? look.failedBorder : warning ? c.statusWarning : c.border,
+            borderRadius: tokens.radius.card, backgroundColor: failed ? look.failed : look.card }}>
           <Row style={{ flexWrap: "nowrap", alignItems: "flex-start" }}>
-            <Glyph name={!job.result ? "Loader" : confirmation || failed ? "CircleAlert" : "CircleCheck"}
-              color={failed ? c.statusDanger : confirmation ? c.statusWarning : c.foregroundMuted} />
+            <Glyph name={job && !job.result ? "Loader" : warning || failed || confirmation ? "CircleAlert" : "CircleCheck"} color={color} />
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Label bold lines={2}>{actionLabels[job.input.kind]}</Label>
-              <Label muted mono variant="small" lines={2}>{"name" in job.input ? job.input.name : "title" in job.input ? job.input.title : "Backlog"}</Label>
+              <Label bold lines={2} style={{ color: failed || warning ? color : c.foreground }}>{entry.title}</Label>
+              {job && <Label muted mono variant="small" lines={2}>{"name" in job.input ? job.input.name : "title" in job.input ? job.input.title : "Backlog"}</Label>}
+              {!!entry.message && <Label variant="small" selectable style={{ color: failed || warning ? color : c.foregroundMuted }}>{entry.message}</Label>}
+              <Label muted variant="small">{new Date(entry.createdAt).toLocaleString()}</Label>
             </View>
-            <Label variant="small" danger={failed} muted={!confirmation && !failed}>{status}</Label>
+            {!!status && <Label variant="small" style={{ color }}>{status}</Label>}
           </Row>
-          <Row style={{ justifyContent: "flex-end" }}>
+          {job && <Row style={{ justifyContent: "flex-end" }}>
             {!job.result && job.operationId && <Button label="请求停止" icon="Square" danger small disabled={busy} onPress={() => onStop(job.id)} />}
             <Button label={!job.result ? "查看进度" : confirmation ? "查看确认" : "查看结果"} small onPress={() => onResult(job)} />
-          </Row>
+          </Row>}
         </View>;
       })}
     </ScrollView>
   </View>;
-  if (ui.compact) return <Modal title="操作记录" open onOpenChange={(open) => { if (!open) onClose(); }}>
+  if (ui.compact) return <Modal title="操作日志" open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Modal.Content scrollable={false} style={{ flex: 1 }} contentContainerStyle={{ flex: 1, minHeight: 0, padding: 0, gap: 0 }}>
       <ModalScope value={scope}>{content}</ModalScope>
     </Modal.Content>

@@ -9,6 +9,7 @@ export function usePaseo() {
   return {
     providers: { listAvailable: async () => ({ providers: [{ provider: "codex", available: true }, { provider: "claude", available: true }], error: null }) },
     config: { async get() {
+      if (launchFixture.profilesDelay) await new Promise((resolve) => setTimeout(resolve, launchFixture.profilesDelay));
       if (launchFixture.profilesError) throw new Error(launchFixture.profilesError);
       return { config: { agentProfiles: structuredClone(launchFixture.profiles) } };
     } },

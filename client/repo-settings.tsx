@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { View, type TextInput as NativeTextInput, type TextStyle } from "react-native";
 import { repoManageRpc, type Board } from "../shared/rpc.ts";
+import { useLogMessage } from "./board-logs.ts";
 import { tokens } from "./design-system.ts";
 import { Button, FormFrame, FormModal, Glyph, Label, Note, Row, useColors, useModalDismiss, useUi } from "./ui.tsx";
 import { directoryName, RepositoryFields, useRepositoryInput } from "./repository-fields.tsx";
@@ -71,6 +72,9 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
   const repos = board?.repos ?? [];
   const query = search.trim().toLowerCase();
   const visibleRepos = query ? repos.filter((repo) => repo.name.toLowerCase().includes(query) || repo.path.toLowerCase().includes(query)) : repos;
+  useLogMessage(hostId, "client-repo-action", "request", "仓库操作未完成", failure, failure ? "error" : "idle", "error", false);
+  useLogMessage(hostId, "client-repo-action", "notice", "仓库操作已完成", notice, notice ? "success" : "idle", "success", false);
+  useLogMessage(hostId, "client-repo-track", tracked?.operationId ?? "none", "查询仓库操作失败", tracking.error?.message, tracked?.operationId ? tracking.status : "idle");
   const listingError = error?.message ?? board?.reposError ?? board?.diagnostics.error;
   const removal = typeof dialog === "object" && dialog !== null ? dialog : null;
   const removingRepo = repos.find((repo) => repo.name === removal?.name);

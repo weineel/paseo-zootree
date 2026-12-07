@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { agentConfig, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type Detail, type Outcome, type RegisteredSelection, type RepoRequest, type RepoSelection, type Workspace } from "../shared/rpc.ts";
+import { agentConfig, boardQueryRequest, laneIds, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type BoardQuery, type BoardQueryRequest, type Detail, type LogReport, type Outcome, type RegisteredSelection, type RepoRequest, type RepoSelection, type Workspace } from "../shared/rpc.ts";
 import { State, type TaskState, type TrackedOperation } from "./state.ts";
 import { message, OperationPending, Zootree, ZootreeError, type Operation } from "./zootree.ts";
 import { removePaseoProject, renamePaseoProject } from "./paseo-projects.ts";
 import { registrationFailure, Repositories } from "./repositories.ts";
+import { BoardLogs, needsOperationConfirmation, syncOperationLogs } from "./logs.ts";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Track = (id: string) => void;
@@ -105,10 +106,105 @@ export class BoardService {
   private readonly busy = new Set<string>();
   private readonly processing = new Set<string>();
   readonly repositories: Repositories;
+  private readonly logs: BoardLogs;
+  private queryCapability: boolean | null = null;
 
   constructor(readonly zootree = new Zootree(), private readonly state = new State(),
     private readonly removeProject = removePaseoProject, private readonly renameProject = renamePaseoProject) {
     this.repositories = new Repositories(zootree, state);
+    this.logs = new BoardLogs(state);
+  }
+
+  async query(input: BoardQueryRequest, paseo?: Paseo): Promise<BoardQuery> {
+    const request = boardQueryRequest.parse(input), board = await this.snapshot(paseo);
+    let querySupported: boolean | null = this.queryCapability;
+    try {
+      querySupported = this.queryCapability = await this.zootree.supports("workspace_query");
+      this.diagnostic("zootree.connection", "Zootree 连接异常", null);
+      this.logs.report({ source: "zootree.compatibility", key: "workspace_query", severity: "warning", title: "Zootree 需要升级",
+        message: "当前 Zootree Daemon 不支持任务过滤与分页。请升级 Zootree 后使用筛选和加载更多；当前保留完整看板浏览。", active: !querySupported });
+    } catch (error) {
+      // A read failure says nothing about the daemon's query capability.
+      if (!board.diagnostics.error) {
+        board.diagnostics = { ...board.diagnostics, error: message(error) };
+        this.diagnostic("zootree.connection", "Zootree 连接异常", message(error));
+      }
+    }
+    const pages = Object.fromEntries(laneIds.map((lane) => [lane, {
+      total: lane === "backlog" ? board.backlog.length : board.workspaces.filter((task) => task.status === lane).length,
+      hasMore: false,
+    }])) as BoardQuery["pages"];
+    const inventory = new Map(board.repos.map((repo) => [repo.name, { name: repo.name, registered: true }]));
+    for (const item of [...board.workspaces, ...board.backlog]) {
+      for (const repo of item.repos ?? []) if (!inventory.has(repo.name)) inventory.set(repo.name, { name: repo.name, registered: false });
+    }
+    let backlog = board.backlog, workspaces = board.workspaces;
+    const hasFilter = !!request.filter.keyword.trim() || request.filter.repos.length > 0 || request.filter.unassigned;
+    if (querySupported === true || (querySupported === null && hasFilter)) {
+      const keyword = request.filter.keyword.trim().toLowerCase(), selected = new Set(request.filter.repos);
+      const matches = board.backlog.filter((draft) => {
+        const repos = draft.repos ?? [];
+        const repositoryMatch = (!selected.size && !request.filter.unassigned) || repos.some((repo) => selected.has(repo.name))
+          || (!repos.length && request.filter.unassigned);
+        return repositoryMatch && (!keyword || [draft.title, draft.description].some((value) => value.toLowerCase().includes(keyword)));
+      });
+      const time = (value?: string) => { const result = Date.parse(value ?? ""); return Number.isFinite(result) ? result : -Infinity; };
+      matches.sort((a, b) => time(b.created_at) - time(a.created_at) || 0);
+      backlog = matches.slice(0, request.limits.backlog);
+      pages.backlog = { total: matches.length, hasMore: matches.length > backlog.length };
+    }
+    if (querySupported === true) {
+      try {
+        const statusPages = await Promise.all((["pending", "in_progress", "done", "canceled"] as const).map(async (status) => ({
+          status, page: await this.zootree.queryWorkspaces({ ...request.filter, status, limit: request.limits[status] }),
+        })));
+        const saved = this.state.read();
+        workspaces = statusPages.flatMap(({ status, page }) => {
+          pages[status] = { total: page.total, hasMore: page.has_more };
+          return page.items.map((task) => {
+            const existing = board.workspaces.find((entry) => entry.name === task.name && entry.created_at === task.created_at && entry.status === task.status);
+            if (existing) return { ...existing, ...task };
+            const info = stateFor(task, saved.tasks[task.name]);
+            return { ...task, inReview: task.status === "in_progress" && info.inReview === true,
+              followUp: info.followUp === "archive" ? "archive" as const : task.status === "in_progress" ? info.followUp ?? null : null,
+              workspaceId: info.archivedInPaseo || info.paseoCleanupComplete ? null : info.workspaceId ?? null, agentId: info.agentId ?? null };
+          });
+        });
+        this.diagnostic("zootree.query", "读取筛选任务失败", null);
+      } catch (error) {
+        workspaces = [];
+        for (const status of ["pending", "in_progress", "done", "canceled"] as const) pages[status] = { total: 0, hasMore: false };
+        board.diagnostics = { ...board.diagnostics, error: message(error) };
+        this.diagnostic("zootree.query", "读取筛选任务失败", message(error));
+      }
+    } else if (querySupported === null && hasFilter) {
+      workspaces = [];
+      for (const status of ["pending", "in_progress", "done", "canceled"] as const) pages[status] = { total: 0, hasMore: false };
+    }
+    const operations = this.state.read().operations.map((job) => {
+      const snapshot = board.operations.find((entry) => entry.id === job.id);
+      // Preserve legacy recovery metadata without replacing a newer operation result.
+      const result = job.result?.state === "error" && snapshot?.result?.state === "error"
+        && snapshot.result.cleanup && snapshot.result.message === job.result.message
+        ? { ...job.result, cleanup: snapshot.result.cleanup } : job.result;
+      const { input } = job;
+      const canContinueCleanup = result?.state === "error" && result.cleanup === input.kind
+        && (input.kind === "done" || input.kind === "cancel")
+        && board.workspaces.some((task) => task.name === input.name && task.created_at === input.createdAt
+          && task.status === "in_progress" && (result.cleanupId
+            ? result.cleanupId === task.cleanup_pending_id : task.cleanup_pending === result.cleanup));
+      return { ...job, result, canContinueCleanup };
+    });
+    const view = this.logs.view(request.clientId);
+    return { ...board, backlog, workspaces, operations, querySupported, pages,
+      filterRepos: [...inventory.values()].sort((a, b) => a.name.localeCompare(b.name)), ...view };
+  }
+
+  reportLog(input: LogReport) { this.logs.report(input); }
+  readLogs(clientId: string, throughSequence: number) { this.logs.read(clientId, throughSequence); }
+
+  private diagnostic(source: string, title: string, error: string | null, severity: "warning" | "error" = "error") {
+    this.logs.report({ source, key: "current", title, message: error ?? "", severity, active: error !== null });
   }
 
   async snapshot(paseo?: Paseo): Promise<Board> {
@@ -117,13 +213,18 @@ export class BoardService {
     try {
       if (paseo) this.resume(paseo);
       const saved = this.state.read();
+      this.diagnostic("zootree.installation", "Zootree 安装或配置异常", diagnostics.error);
       fallback.backlog = saved.backlog;
       fallback.operations = saved.operations;
       if (diagnostics.error) return fallback;
       const [tasks, repos] = await Promise.allSettled([this.zootree.list(), this.repositories.list()]);
-      if (repos.status === "fulfilled") fallback.repos = repos.value;
-      else fallback.reposError = message(repos.reason);
-      if (tasks.status === "rejected") throw tasks.reason;
+      if (repos.status === "fulfilled") { fallback.repos = repos.value; this.diagnostic("zootree.repositories", "仓库列表读取失败", null, "warning"); }
+      else { fallback.reposError = message(repos.reason); this.diagnostic("zootree.repositories", "仓库列表读取失败", fallback.reposError, "warning"); }
+      if (tasks.status === "rejected") {
+        this.diagnostic("zootree.workspaces", "任务列表读取失败", message(tasks.reason));
+        throw tasks.reason;
+      }
+      this.diagnostic("zootree.workspaces", "任务列表读取失败", null);
       fallback.repos = await Promise.all(fallback.repos.map(async (repo) => ({ ...repo,
         blockedBy: await this.repoBlockers(repo.name, tasks.value).catch((error) => [`无法核对任务目录：${message(error)}`]),
       })));
@@ -177,10 +278,11 @@ export class BoardService {
     }
     const record = { id, input };
     this.state.update((state) => {
-      const olderResults = state.operations.filter((entry) => entry.result);
+      const olderResults = state.operations.filter((entry) => entry.result && !needsOperationConfirmation(entry));
       const expired = new Set(olderResults.slice(0, Math.max(0, olderResults.length - 40)).map((entry) => entry.id));
       state.operations = state.operations.filter((entry) => !expired.has(entry.id));
       state.operations.push(record);
+      syncOperationLogs(state);
     });
     this.process(record, paseo);
     return record;
@@ -208,7 +310,7 @@ export class BoardService {
     this.processing.add(record.id);
     const save = (patch: Partial<TrackedOperation>) => this.state.update((state) => {
       const entry = state.operations.find((entry) => entry.id === record.id);
-      if (entry) Object.assign(entry, patch);
+      if (entry) { Object.assign(entry, patch); syncOperationLogs(state); }
     });
     void (async () => {
       try {

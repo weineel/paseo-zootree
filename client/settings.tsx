@@ -5,6 +5,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { boardRpc, skillProvider, skillRpc, type SkillProvider } from "../shared/rpc.ts";
 import { Button, Label, Row, Surface } from "./ui.tsx";
+import { useLogMessage } from "./board-logs.ts";
 import { tokens } from "./design-system.ts";
 import { RepoSettings } from "./repo-settings.tsx";
 
@@ -28,6 +29,10 @@ function SettingsContent({ hostId }: { hostId: string }) {
   });
   const skill = check.data;
   const diagnostics = snapshot.data?.diagnostics;
+  useLogMessage(hostId, "client-skill", provider, "Agent 技能操作失败", install.error?.message ?? check.error?.message,
+    install.isPending || check.isPending ? "pending" : install.isError || check.isError ? "error" : check.status);
+  useLogMessage(hostId, "client-skill-result", `${provider}:${skill?.status ?? "pending"}`, "Agent 技能", skill?.message, check.status,
+    skill?.status === "error" ? "error" : skill?.status === "conflict" ? "warning" : "info", false);
   return <>
     <RepoSettings hostId={hostId} board={snapshot.data} loading={snapshot.isPending} refreshing={snapshot.isFetching}
       error={snapshot.error} refresh={() => snapshot.refetch()} />

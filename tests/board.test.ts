@@ -350,20 +350,24 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
 
   const cap = await board.zootree.supports("scoped_cancel_confirmation");
   const clean = { kind: "cancel", ...scopeTarget, clean: true } satisfies Action;
-  const initial = await act(clean);
+  const cancelAfterProcessConfirmation = async (input: Extract<Action, { kind: "cancel" }>) => {
+    const result = await act(input);
+    return result.state === "cleanup-processes" ? act({ ...input, processes: result.processes }) : result;
+  };
+  const initial = await cancelAfterProcessConfirmation(clean);
   if (cap) {
     assert.equal(initial.state, "uncommitted");
     if (initial.state !== "uncommitted") return;
     assert.deepEqual(initial.changes.map((change) => change.repo), ["r-a"]);
     await writeFile(a, "changed after confirmation");
     await writeFile(join(scope.workspace_dir, "r-b", "later.txt"), "new dirty repository");
-    const second = await act({ ...clean, changes: initial.changes });
+    const second = await cancelAfterProcessConfirmation({ ...clean, changes: initial.changes });
     assert.equal(second.state, "uncommitted");
     if (second.state !== "uncommitted") return;
     assert.deepEqual(second.changes.map((change) => change.repo), ["r-a", "r-b"]);
     assert.notEqual(second.changes[0].fingerprint, initial.changes[0].fingerprint);
     assert.equal(await readFile(a, "utf8"), "changed after confirmation");
-    assert.equal((await act({ ...clean, changes: second.changes })).state, "error", "fixture Paseo archive still fails");
+    assert.equal((await cancelAfterProcessConfirmation({ ...clean, changes: second.changes })).state, "error", "fixture Paseo archive still fails");
     assert.equal((await board.zootree.info(fixture)).status, "canceled");
     for (const repo of repos) assert.ok(!(await git(repo, "worktree", "list", "--porcelain")).includes(scope.workspace_dir));
     assert.equal((await act({ kind: "reopen", ...scopeTarget })).state, "ok", "failed Paseo archive cannot block Git recovery");

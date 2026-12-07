@@ -1,9 +1,11 @@
 import type { Action, Board, BoardOperation, Outcome } from "../../shared/rpc.ts";
-import type { branchFixture, deleteFixture, launchFixture, repoFixture } from "./store.ts";
+import type { branchFixture, deleteFixture, launchFixture, repoFixture, queryFixture } from "./store.ts";
 declare global {
   interface Window {
+    fixtureFiltering?: boolean;
     fixtureInitialOperations?: BoardOperation[];
     fixture: {
+      queryFixture: typeof queryFixture; setHost(value: string): void;
       board: Board; actions: Action[]; navigations: string[];
       launchFixture: typeof launchFixture;
       branchFixture: typeof branchFixture;
