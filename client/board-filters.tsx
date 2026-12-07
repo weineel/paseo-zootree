@@ -8,8 +8,8 @@ import { emptyFilter } from "./board-query-state.ts";
 import { Button, Glyph, Label, ModalScope, Row, Toggle, useColors, useModalDismiss, useModalScope, useUi } from "./ui.tsx";
 import { focusView, useDialogFocus } from "./web.ts";
 
-export function BoardFilters({ filter, options, supported, narrow, onChange }: {
-  filter: BoardFilter; options: BoardQuery["filterRepos"]; supported: boolean | null; narrow: boolean; onChange: (value: BoardFilter) => void;
+export function BoardFilters({ filter, options, supported, onChange }: {
+  filter: BoardFilter; options: BoardQuery["filterRepos"]; supported: boolean | null; onChange: (value: BoardFilter) => void;
 }) {
   const { t, locale } = useLocale();
   const c = useColors(), ui = useUi(), scope = useModalScope(), dimensions = useWindowDimensions();
@@ -54,15 +54,15 @@ export function BoardFilters({ filter, options, supported, narrow, onChange }: {
   </View>;
   return <>
     {ui.compact ? <Button elementRef={anchor} label={enabled ? t("filter.active") : t("filter.button")} icon="ListFilter" iconOnly kind="plain" selected={enabled}
-      disabled={!supported} onPress={show} /> : <Row style={{ flex: 1, minWidth: 0, maxWidth: 700, gap: 8, flexWrap: "nowrap" }}>
+      disabled={!supported} onPress={show} /> : <Row style={{ flexGrow: 1, flexShrink: 1, flexBasis: 700, maxWidth: 700, minWidth: 0, gap: 8, flexWrap: "nowrap" }}>
       {search}
       <View style={{ position: "relative" }}>
         <Button elementRef={anchor} label={t("filter.repos") + (count ? ` · ${count.toLocaleString(locale)}` : "")} icon="FolderGit2"
-          iconOnly={narrow} selected={count > 0} disabled={!supported} kind="plain" small onPress={show} />
-        {narrow && count > 0 && <View pointerEvents="none" style={{ position: "absolute", top: -4, right: -4, minWidth: 14, paddingHorizontal: 3,
+          iconOnly selected={count > 0} disabled={!supported} kind="plain" onPress={show} />
+        {count > 0 && <View pointerEvents="none" style={{ position: "absolute", top: -4, right: -4, minWidth: 14, paddingHorizontal: 3,
           borderRadius: 8, alignItems: "center", backgroundColor: c.accent }}><Label size={10} bold style={{ color: c.accentForeground }}>{count.toLocaleString(locale)}</Label></View>}
       </View>
-      {enabled && <Button label={t("filter.clear")} disabled={!supported} icon="X" iconOnly kind="plain" small onPress={() => onChange(emptyFilter())} />}
+      {enabled && <Button label={t("filter.clear")} disabled={!supported} icon="X" iconOnly kind="plain" onPress={() => onChange(emptyFilter())} />}
     </Row>}
     {ui.compact ? <Modal title={t("filter.title")} open={open} onOpenChange={(value) => { if (!value) close(); }}>
       <Modal.Content scrollable={false} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 0, flex: 1, minHeight: 0 }}>

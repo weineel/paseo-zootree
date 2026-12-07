@@ -139,7 +139,30 @@ test("a locally visible failed report is persisted before its recovery and survi
   await expect(page.getByTestId("zootree-operations")).toContainText("临时断线");
 });
 
-test("desktop repo choices open by their trigger and narrow headers retain the selected count", async ({ page }) => {
+test("desktop search and repo icon stay centered and match the toolbar control sizing", async ({ page }) => {
+  await page.goto("/");
+  const screen = page.getByTestId("zootree-screen");
+  const searchIcon = page.getByRole("textbox", { name: "任务关键词" }).locator("..").locator("svg");
+  const trigger = page.getByRole("button", { name: "关联仓库", exact: true });
+  const settings = page.getByRole("button", { name: "插件设置", exact: true });
+  await expect(trigger).toHaveText("");
+  for (const width of [1440, 736]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(async () => {
+      const [board, search, repos] = await Promise.all([screen.boundingBox(), searchIcon.locator("..").boundingBox(), trigger.boundingBox()]);
+      if (!board || !search || !repos) return Infinity;
+      return Math.abs((search.x + repos.x + repos.width) / 2 - (board.x + board.width / 2));
+    }).toBeLessThan(2);
+    const [repos, gear] = await Promise.all([trigger.boundingBox(), settings.boundingBox()]);
+    expect(repos!.width).toBe(gear!.width);
+    expect(repos!.height).toBe(gear!.height);
+    const [repoIcon, settingsIcon] = await Promise.all([trigger.locator("svg").boundingBox(), settings.locator("svg").boundingBox()]);
+    expect(repoIcon!.width).toBe(settingsIcon!.width);
+    expect(repoIcon!.height).toBe(settingsIcon!.height);
+  }
+});
+
+test("desktop repo choices open by their trigger and retain the selected count", async ({ page }) => {
   await page.setViewportSize({ width: 736, height: 900 });
   await page.goto("/");
   const trigger = page.getByRole("button", { name: "关联仓库", exact: true });

@@ -162,18 +162,23 @@ export function BoardView({ board, host, busy, blocked, restoreFocus, recordsOpe
     onSelect={() => selectCard(card)} onAction={(kind) => performAction(card, kind)} onMenu={(point) => openMenu(card, point)}
     onFocus={() => { session.focus = card.key; setFocus(card.key); }} register={(node) => { if (node) cards.current.set(card.key, node); else cards.current.delete(card.key); }} />;
   const total = board ? Object.values(board.pages).reduce((sum, page) => sum + page.total, 0) : null;
+  const titleWidth = width < 950 ? 140 : 210;
+  const toolbarButtonWidth = Math.round((ui.touch ? tokens.control.touch : tokens.control.pointer) * Math.max(1, ui.scale));
+  const headerSide = { flexGrow: 1, flexBasis: Math.max(titleWidth, toolbarButtonWidth * 3 + 8), flexShrink: 0 };
   const filtered = !!filter.keyword || filter.repos.length > 0 || filter.unassigned;
   const pageProps = (lane: LaneId) => ({ total: board?.pages[lane].total ?? 0, hasMore: board?.querySupported === true && !!board.pages[lane].hasMore,
     loading: refreshing, filtered, filterEpoch, onLoadMore: () => onLoadMore(lane), onClear: () => onFilterChange({ keyword: "", repos: [], unassigned: false }) });
   return <View ref={root} testID="zootree-screen" tabIndex={-1} style={{ flex: 1, minHeight: 0, backgroundColor: look.page, padding: ui.compact ? 0 : 12 }}
     onStartShouldSetResponderCapture={() => { setKeyboard(false); return false; }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
     <Row style={{ flexWrap: "nowrap", paddingHorizontal: ui.compact ? 12 : 0, paddingVertical: ui.compact ? 8 : 4, marginBottom: ui.compact ? 0 : 12 }}>
-      <View style={{ flex: ui.compact ? 1 : undefined, flexShrink: ui.compact ? 1 : 0, minWidth: 0, maxWidth: ui.compact ? 120 : width < 950 ? 140 : 210, gap: 2 }}>
-        <Label bold variant="lg" lines={1}>Zootree <Label muted variant="small">{total === null ? "—" : t("board.taskCount", { count: total })}</Label></Label>
-        <Label muted variant="small" lines={1}>{host.label}{board?.diagnostics.version ? ` · ${board.diagnostics.version}` : ""}</Label>
+      <View style={ui.compact ? { flex: 1, minWidth: 0, maxWidth: 120 } : headerSide}>
+        <View style={{ maxWidth: titleWidth, gap: 2 }}>
+          <Label bold variant="lg" lines={1}>Zootree <Label muted variant="small">{total === null ? "—" : t("board.taskCount", { count: total })}</Label></Label>
+          <Label muted variant="small" lines={1}>{host.label}{board?.diagnostics.version ? ` · ${board.diagnostics.version}` : ""}</Label>
+        </View>
       </View>
-      <BoardFilters filter={filter} options={board?.filterRepos ?? []} supported={board?.querySupported ?? null} narrow={width < 950} onChange={onFilterChange} />
-      <Row style={{ flexWrap: "nowrap", gap: 4, marginLeft: "auto" }}>
+      <BoardFilters filter={filter} options={board?.filterRepos ?? []} supported={board?.querySupported ?? null} onChange={onFilterChange} />
+      <Row style={{ flexWrap: "nowrap", gap: 4, justifyContent: "flex-end", ...(ui.compact ? { marginLeft: "auto" } : headerSide) }}>
         <Button label={t("common.refresh")} icon="RefreshCw" iconOnly kind="plain" disabled={refreshing} onPress={onRefresh} />
         <OperationRecordsButton unread={unreadExceptions} elementRef={recordsButton} onPress={() => {
           setMenu(null); ui.hideHint();
