@@ -1,14 +1,107 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { action } from "../shared/rpc.ts";
+import { action, type Action } from "../shared/rpc.ts";
 import { BoardService } from "../server/board.ts";
 import { State } from "../server/state.ts";
-import { exec } from "../server/zootree.ts";
+import { exec, ZootreeError } from "../server/zootree.ts";
 
 const binary = process.env.ZOOTREE_TEST_BIN;
+
+test("completed tasks can be deleted with or without a retained worktree", { skip: !binary }, async (t) => {
+  const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-dd-`));
+  const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, PASEO_ZOOTREE_BIN: process.env.PASEO_ZOOTREE_BIN };
+  process.env.HOME = root;
+  process.env.XDG_CONFIG_HOME = join(root, ".config");
+  process.env.PASEO_ZOOTREE_BIN = binary;
+  const zt = (...args: string[]) => exec(binary!, args);
+  t.after(async () => {
+    await zt("daemon", "stop").catch(() => {});
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const repo = join(root, "source");
+  const git = async (...args: string[]) => (await exec("git", ["-C", repo, ...args])).stdout.trim();
+  await mkdir(repo);
+  await git("init", "-b", "main");
+  await git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Initial");
+  await zt("repo", "add", repo, "--name", "app");
+  const board = new BoardService(undefined, new State(join(root, "board.json")));
+  const sourceHead = await git("rev-parse", "main");
+
+  for (const { name, clean } of [{ name: "done-clean", clean: true }, { name: "done-retained", clean: false }]) {
+    await t.test(name, async () => {
+      await zt("create", "--name", name, "--title", name, "--description", "Deletion fixture", "--repos", "app:main");
+      await zt("start", name, "--no-multiplexer");
+      const task = await board.zootree.info(name);
+      const target = { name, createdAt: task.created_at };
+      let active = true, failArchive = true;
+      const ref = {
+        id: `paseo-${name}`,
+        current: () => ({ title: name }),
+        async refresh() { return active ? { workspaceDirectory: task.workspace_dir, archivingAt: null } : null; },
+        async archive() {
+          if (failArchive) return { error: "Paseo archive unavailable" };
+          active = false;
+          return { error: null };
+        },
+      };
+      const paseo = {
+        projects: { async list() { return { projects: [] }; } },
+        workspaces: { async open() { return ref; }, ref() { return ref; } },
+      } as unknown as PluginHandlerContext["paseo"];
+      if (!clean) assert.equal((await board.act({ kind: "open", ...target }, paseo)).state, "ok");
+      assert.equal((await board.act({ kind: "done", ...target, strategy: "squash", clean, force: false, push: false, repos: [] }, paseo)).state, "ok");
+      const request = { kind: "delete", ...target } satisfies Action;
+      if (clean) {
+        await assert.rejects(stat(task.workspace_dir), { code: "ENOENT" });
+        assert.deepEqual(await board.act(request, paseo), { state: "ok" });
+      } else {
+        const file = join(task.workspace_dir, "app", "draft.txt");
+        await writeFile(file, "uncommitted work");
+        const confirmation = await board.act(request, paseo);
+        assert.equal(confirmation.state, "uncommitted", JSON.stringify(confirmation));
+        assert.equal(await readFile(file, "utf8"), "uncommitted work");
+        assert.equal((await board.zootree.info(name)).status, "done");
+        const blocked = await board.act({ ...request, changes: confirmation.changes }, paseo);
+        assert.equal(blocked.state, "error");
+        assert.equal((await board.zootree.info(name)).status, "done", "keep the task while Paseo cleanup can be retried");
+        await assert.rejects(stat(task.workspace_dir), { code: "ENOENT" });
+        // Reopening outside Paseo keeps the task identity but creates new worktree registrations.
+        await zt("reopen", name, "--no-multiplexer");
+        const reopened = await board.zootree.info(name);
+        assert.equal(reopened.created_at, task.created_at);
+        assert.ok(reopened.reopened_at);
+        assert.equal((await board.act({ kind: "done", ...target, strategy: "squash", clean: false, force: false, push: false, repos: [] }, paseo)).state, "ok");
+        await rm(task.workspace_dir, { recursive: true });
+        assert.ok((await git("worktree", "list", "--porcelain")).includes(task.workspace_dir));
+
+        failArchive = false;
+        const id = randomUUID();
+        board.submit(id, request, paseo);
+        const result = async () => (await board.snapshot()).operations.find((job) => job.id === id)?.result;
+        let outcome = await result();
+        for (let attempt = 0; !outcome && attempt < 100; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          outcome = await result();
+        }
+        assert.deepEqual(outcome, { state: "ok" });
+        assert.equal(active, false);
+      }
+      await assert.rejects(board.zootree.info(name), (error) => error instanceof ZootreeError && error.detail.code === "not_found");
+      await assert.rejects(stat(task.workspace_dir), { code: "ENOENT" });
+      assert.ok(!(await git("worktree", "list", "--porcelain")).includes(task.workspace_dir));
+      assert.equal(await git("rev-parse", "main"), sourceHead);
+      assert.equal(await git("rev-parse", task.branch), sourceHead);
+    });
+  }
+});
 
 test("real completion scopes merge and push while preserving whole-task cleanup and archive retry", { skip: !binary }, async (t) => {
   const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-dr-`));

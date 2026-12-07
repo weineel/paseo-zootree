@@ -16,7 +16,8 @@ import { webDocument, type KeyInput } from "./web.ts";
 export type Dialog =
   | { type: "backlog"; item?: Backlog }
   | { type: "create"; id: string; item?: Backlog }
-  | { type: "done" | "cancel" | "start" | "reopen" | "delete"; task: Task };
+  | { type: "done" | "cancel" | "start" | "reopen"; task: Task }
+  | { type: "delete"; title: string; request: Extract<Action, { kind: "delete" | "delete-backlog" }> };
 type Intent = { navigate: boolean; handled: boolean; epoch: number };
 
 export function BoardScreen(props: PluginScreenProps & { openSettings: () => void }) {
@@ -154,12 +155,18 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   }, [board?.operations]);
 
   const action = (card: Card, kind: CardAction) => {
+    if (kind === "delete") {
+      openDialog(card.kind === "backlog"
+        ? { type: "delete", title: card.draft.title, request: { kind: "delete-backlog", id: card.draft.id } }
+        : { type: "delete", title: card.task.title, request: { kind: "delete", ...workspaceTarget(card.task) } });
+      return;
+    }
     if (card.kind === "backlog") {
       if (kind === "edit") openDialog({ type: "backlog", item: card.draft }); else createDraft(card.draft);
       return;
     }
     if (kind === "open" || kind === "retry") submit({ kind, ...workspaceTarget(card.task) });
-    else if (kind === "start" || kind === "done" || kind === "cancel" || kind === "reopen" || kind === "delete") openDialog({ type: kind, task: card.task });
+    else if (kind === "start" || kind === "done" || kind === "cancel" || kind === "reopen") openDialog({ type: kind, task: card.task });
   };
   const requestStop = (id: string) => void operate(async () => {
     const { error } = await stop({ id });
@@ -179,8 +186,13 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     if (!job || (job.input.kind !== "done" && job.input.kind !== "cancel")) return;
     submit({ ...job.input, continueCleanup: job.id });
   };
+  const deletion = dialog?.type === "delete" ? dialog
+    : dialog?.type === "backlog" && dialog.item && deleteRequest ? { title: dialog.item.title, request: deleteRequest } : null;
+  const deletingBacklog = deletion?.request.kind === "delete-backlog";
   const formTitle = dialog?.type === "create" ? t("action.create") : dialog?.type === "backlog" ? dialog.item ? t("action.editBacklog") : t("board.newBacklog")
-    : dialog?.type === "start" ? t("action.startTask") : dialog?.type === "done" ? t("action.finishTask") : dialog?.type === "cancel" ? t("action.cancelTask") : dialog?.type === "delete" ? t("action.deleteCanceledQuestion") : t("action.reopenTask");
+    : dialog?.type === "start" ? t("action.startTask") : dialog?.type === "done" ? t("action.finishTask") : dialog?.type === "cancel" ? t("action.cancelTask") : t("action.reopenTask");
+  const modalTitle = operationView ? t(confirmation ? "operation.confirm" : "operation.progressAndResult")
+    : deletion ? t(deletingBacklog ? "action.deleteBacklogQuestion" : "action.deleteTaskQuestion") : formTitle;
   const formProps = { hostId: host.id, busy, submit: (request: Action) => {
     if (request.kind === "delete-backlog") { Keyboard.dismiss(); setDeleteRequest(request); }
     else submit(request);
@@ -193,22 +205,21 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
       recordsOpen={recordsOpen} onRecordsOpenChange={changeRecords}
       onRefresh={() => void query.refetch()} onSettings={openSettings} onNewBacklog={() => openDialog({ type: "backlog" })}
       onNewTask={() => createDraft()} onAction={action} onResult={showResult} onStop={requestStop} />
-    <FormModal title={deleteRequest ? t("action.deleteBacklogQuestion") : operationView ? confirmation ? t("operation.confirm") : t("operation.progressAndResult") : formTitle} open={!!dialog || !!operationView}
-      size={confirmation || deleteRequest || (!operationView && dialog?.type === "delete") ? "confirmation" : "form"}
-      onRequestClose={() => dismissCurrent.current()} dismissOnBackdrop={!confirmation && !deleteRequest && dialog?.type !== "delete"}>
+    <FormModal title={modalTitle} open={!!dialog || !!operationView}
+      size={confirmation || (!operationView && deletion) ? "confirmation" : "form"}
+      onRequestClose={() => dismissCurrent.current()} dismissOnBackdrop={!confirmation && !deletion}>
         {error && <View style={{ padding: 12 }}><Note danger>{render(error)}</Note></View>}
-        {dialog && <View style={{ flex: 1, minHeight: 0, display: operationView || deleteRequest ? "none" : "flex" }}>
+        {dialog && dialog.type !== "delete" && <View style={{ flex: 1, minHeight: 0, display: operationView || deletion ? "none" : "flex" }}>
           {dialog.type === "backlog" && <DraftForm {...formProps} type="backlog" item={dialog.item} id="" repos={board?.repos ?? []} reposError={render(board?.reposError)} />}
           {dialog.type === "create" && <DraftForm {...formProps} type="create" item={dialog.item} id={dialog.id} repos={board?.repos ?? []} reposError={render(board?.reposError)} />}
           {dialog.type === "start" && <StartForm {...formProps} task={dialog.task} />}
           {dialog.type === "done" && <DoneForm {...formProps} task={dialog.task} />}
           {dialog.type === "cancel" && <CancelForm {...formProps} task={dialog.task} />}
           {dialog.type === "reopen" && <ReopenForm {...formProps} task={dialog.task} />}
-          {dialog.type === "delete" && <DeleteTaskConfirmation task={dialog.task} busy={busy}
-            onExit={requestClose} onConfirm={() => submit({ kind: "delete", ...workspaceTarget(dialog.task) })} />}
         </View>}
-        {deleteRequest && <DeleteBacklogConfirmation title={dialog?.type === "backlog" ? dialog.item?.title ?? "" : ""} busy={busy}
-          onExit={() => setDeleteRequest(null)} onConfirm={() => { setDeleteRequest(null); submit(deleteRequest); }} />}
+        {deletion && !operationView && <DeleteConfirmation title={deletion.title} backlog={deletingBacklog} busy={busy}
+          onExit={deleteRequest ? () => setDeleteRequest(null) : requestClose}
+          onConfirm={() => { setDeleteRequest(null); submit(deletion.request); }} />}
         {operationView && (confirmation ? <ConfirmationView value={confirmation} busy={busy}
           onExit={requestClose} onConfirm={() => { const next = confirmedRequest(confirmation); if (next) submit(next, confirmation.id); }} />
           : <OperationView job={job} busy={busy} returnToRecords={recordsOpen} onClose={close} onStop={() => requestStop(operationView)}
@@ -267,31 +278,17 @@ function ConfirmationView({ value, busy, onExit, onConfirm }: { value: Confirmat
   </FormFrame>;
 }
 
-function DeleteBacklogConfirmation({ title, busy, onExit, onConfirm }: {
-  title: string; busy: boolean; onExit: () => void; onConfirm: () => void;
+function DeleteConfirmation({ title, backlog, busy, onExit, onConfirm }: {
+  title: string; backlog: boolean; busy: boolean; onExit: () => void; onConfirm: () => void;
 }) {
   const { t } = useLocale();
   const first = useInitialFocus();
   return <FormFrame fitContent footer={<>
-    <Button elementRef={first} label={t("confirm.keepTask")} disabled={busy} onPress={onExit} />
-    <Button label={t("confirm.deleteBacklog")} danger disabled={busy} onPress={onConfirm} />
+    <Button elementRef={first} label={t("confirm.cancelDeletion")} disabled={busy} onPress={onExit} />
+    <Button label={t("confirm.delete")} icon={backlog ? undefined : "Trash2"} danger disabled={busy} onPress={onConfirm} />
   </>}>
     <Label bold>{title}</Label>
-    <Note danger>{t("confirm.deleteBacklogHint")}</Note>
-  </FormFrame>;
-}
-
-function DeleteTaskConfirmation({ task, busy, onExit, onConfirm }: {
-  task: Task; busy: boolean; onExit: () => void; onConfirm: () => void;
-}) {
-  const { t } = useLocale();
-  const first = useInitialFocus();
-  return <FormFrame fitContent footer={<>
-    <Button elementRef={first} label={t("confirm.keepTask")} disabled={busy} onPress={onExit} />
-    <Button label={t("confirm.deleteTask")} icon="Trash2" danger disabled={busy} onPress={onConfirm} />
-  </>}>
-    <Label bold>{task.title}</Label>
-    <Note danger>{t("confirm.deleteTaskHint")}</Note>
-    <Label muted>{t("confirm.deleteTaskRetained")}</Label>
+    <Note danger>{t(backlog ? "confirm.deleteBacklogHint" : "confirm.deleteTaskHint")}</Note>
+    {!backlog && <Label muted>{t("confirm.deleteTaskRetained")}</Label>}
   </FormFrame>;
 }

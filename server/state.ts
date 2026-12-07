@@ -17,6 +17,7 @@ const taskState = z.object({
   workspaceTitlePending: z.boolean().optional(),
   paseoCleanupComplete: z.boolean().optional(),
   deleteRequested: z.boolean().optional(),
+  deleteCleanupFor: z.string().optional(),
   deleteWorktreesCleaned: z.boolean().optional(),
   archivedInPaseo: z.boolean().optional(),
   agentId: z.string().optional(),

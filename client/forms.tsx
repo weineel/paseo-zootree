@@ -32,7 +32,7 @@ export function DraftForm({ type, item, id, repos, reposError, hostId, busy, sub
   const canSave = !!title.trim() && !adding && valid && (type === "backlog" || selected.length > 0);
   const selections = selected.map(({ source, branch }) => ({ ...source, target_branch: branch }));
   return <FormFrame footer={<>
-    {type === "backlog" && item && <Button label={t("action.deleteBacklog")} icon="Trash2" danger disabled={busy}
+    {type === "backlog" && item && <Button label={t("action.deleteItem")} icon="Trash2" danger disabled={busy}
       onPress={() => submit({ kind: "delete-backlog", id: item.id })} />}
     <Button label={type === "create" ? t("action.create") : t("action.saveBacklog")} icon={type === "create" ? "Plus" : "Check"} primary disabled={busy || !canSave}
       onPress={() => submit(type === "create"

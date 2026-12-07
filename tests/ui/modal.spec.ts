@@ -28,7 +28,7 @@ test("deleting saved Backlog requires a small confirmation and cancellation pres
   await card.click({ button: "right" });
   await page.getByRole("menuitem", { name: "编辑", exact: true }).click();
   await page.getByRole("textbox", { name: "标题", exact: true }).fill("尚未保存的编辑");
-  await page.getByRole("button", { name: "删除 Backlog", exact: true }).click();
+  await page.getByRole("button", { name: "删除", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "删除 Backlog？", exact: true });
   await expect(confirm).toContainText("梳理后续任务和交付计划");
   const panel = await page.getByTestId("zootree-form-panel").boundingBox();
@@ -37,8 +37,8 @@ test("deleting saved Backlog requires a small confirmation and cancellation pres
   expect(await page.evaluate(() => window.fixture.actions)).toEqual([]);
   await page.getByRole("button", { name: "取消删除", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "标题", exact: true })).toHaveValue("尚未保存的编辑");
-  await page.getByRole("button", { name: "删除 Backlog", exact: true }).click();
-  await page.getByRole("button", { name: "确认删除 Backlog", exact: true }).click();
+  await page.getByRole("button", { name: "删除", exact: true }).click();
+  await page.getByRole("button", { name: "确认删除", exact: true }).click();
   await expect(card).toHaveCount(0);
   expect(await page.evaluate(() => window.fixture.actions)).toEqual([{ kind: "delete-backlog", id: "00000000-0000-4000-8000-000000000001" }]);
 });

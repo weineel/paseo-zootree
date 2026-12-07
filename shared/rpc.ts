@@ -4,6 +4,9 @@ import { messageSchema } from "./messages.ts";
 
 export const name = z.string().regex(/^[a-zA-Z0-9_-]+$/);
 export const status = z.enum(["pending", "in_progress", "done", "canceled"]);
+export function isArchived(task: { status: z.infer<typeof status> }): boolean {
+  return task.status === "done" || task.status === "canceled";
+}
 export const repoRef = z.object({ name, target_branch: z.string().min(1).nullable() });
 export const repo = z.object({ name, path: z.string(), default_target_branch: z.string().nullable() });
 const repoPath = z.string().trim().min(1);

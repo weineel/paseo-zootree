@@ -1,9 +1,10 @@
 import { useLocale } from "./i18n.ts";
+import { isArchived } from "../shared/rpc.ts";
 import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Pressable, View, type ScrollView as NativeScrollView } from "react-native";
 import { Detail } from "./forms.tsx";
-import { canOpen, primaryAction, type BoardSession, type Card, type DetailMode } from "./layout-model.ts";
+import { canOpen, cardDeleteAction, primaryAction, type BoardSession, type Card, type DetailMode } from "./layout-model.ts";
 import type { CardAction } from "./board-view.tsx";
 import { tokens } from "./design-system.ts";
 import { Button, Glyph, Label, ModalScope, Row, TypographyScale, useColors, useModalDismiss, useModalScope, usePalette, useUi } from "./ui.tsx";
@@ -80,15 +81,17 @@ function DetailBody({ card, session, busy, onClose, onAction, index, count, onSt
   const c = useColors(), ui = useUi();
   const scroll = useRef<NativeScrollView>(null), restored = useRef(false);
   const item = card.kind === "task" ? card.task : card.draft, primary = primaryAction(card);
+  const archived = card.kind === "task" && isArchived(card.task);
   const secondary: { label: string; kind: CardAction; icon: string; danger?: boolean }[] = card.kind === "backlog"
     ? [{ label: t("action.edit"), kind: "edit", icon: "Pencil" }]
     : [
       ...(canOpen(card.task) && primary.kind !== "open" ? [{ label: t("action.open"), kind: "open" as const, icon: "ArrowUpRight" }] : []),
       ...(card.task.status === "in_progress" ? [{ label: t("action.finish"), kind: "done" as const, icon: "CircleCheck" }] : []),
-      ...((card.task.status === "done" || card.task.status === "canceled") && primary.kind !== "reopen" ? [{ label: t("action.reopen"), kind: "reopen" as const, icon: "RotateCcw" }] : []),
-      ...(card.task.status !== "done" && card.task.status !== "canceled" ? [{ label: t("action.cancelTask"), kind: "cancel" as const, icon: "CircleSlash", danger: true }] : []),
-      ...(card.task.status === "canceled" ? [{ label: t("action.delete"), kind: "delete" as const, icon: "Trash2", danger: true }] : []),
+      ...(archived && primary.kind !== "reopen" ? [{ label: t("action.reopen"), kind: "reopen" as const, icon: "RotateCcw" }] : []),
+      ...(!archived ? [{ label: t("action.cancelTask"), kind: "cancel" as const, icon: "CircleSlash", danger: true }] : []),
     ];
+  const deletion = cardDeleteAction(card);
+  if (deletion) secondary.push({ ...deletion, label: t(deletion.labelKey) });
   return <View testID="zootree-details" style={{ flex: 1, minHeight: 0 }}>
     <Row style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: .5, borderColor: c.border, justifyContent: "space-between" }}>
       <Row style={{ gap: 4 }}><Button icon={rtl ? "ChevronRight" : "ChevronLeft"} iconOnly kind="plain" label={t("detail.previous")} disabled={index <= 0} onPress={() => onStep(-1)} />

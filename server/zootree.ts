@@ -30,6 +30,7 @@ export type WorkspaceQuery = BoardFilter & { status: Workspace["status"]; limit:
 const workspacePage = z.object({
   items: z.array(workspace), total: z.number().int().nonnegative(), next_cursor: z.string().nullable(), has_more: z.boolean(),
 });
+const workspaceInfo = detail.extend({ events: z.array(z.object({ action: z.string(), timestamp: z.string() })).optional() });
 export type WorkspacePage = z.infer<typeof workspacePage>;
 const forwardedEnv = ["PATH", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "ZELLIJ", "ZELLIJ_SESSION_NAME", "HERDR_ENV", "HERDR_SOCKET_PATH"];
 export class OperationPending extends MessageError {
@@ -106,7 +107,9 @@ export class Zootree {
   }
 
   async info(name: string) {
-    return detail.parse(await this.read(`/workspaces/${encodeURIComponent(name)}`));
+    const { events, ...task } = workspaceInfo.parse(await this.read(`/workspaces/${encodeURIComponent(name)}`));
+    const reopenedAt = task.reopened_at ?? events?.findLast((event) => event.action === "reopened")?.timestamp;
+    return reopenedAt ? { ...task, reopened_at: reopenedAt } : task;
   }
 
   async supports(capability: string): Promise<boolean> {

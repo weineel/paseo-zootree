@@ -1,8 +1,9 @@
 import { useLocale } from "./i18n.ts";
+import { isArchived } from "../shared/rpc.ts";
 import { Modal } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View, type ViewStyle } from "react-native";
-import { canOpen, primaryAction, type Card } from "./layout-model.ts";
+import { canOpen, cardDeleteAction, primaryAction, type Card } from "./layout-model.ts";
 import type { CardAction } from "./board-view.tsx";
 import { tokens } from "./design-system.ts";
 import { Glyph, Label, ModalScope, useColors, useModalDismiss, useModalScope, usePalette, useUi } from "./ui.tsx";
@@ -28,10 +29,11 @@ export function TaskMenu({ card, point, busy, onClose, onSelect, onAction }: {
     if (task.followUp) { const retry = primaryAction(card); add("retry", t(retry.labelKey), retry.icon); }
     if (task.status === "pending") add("start", t("action.start"), "Play");
     if (task.status === "in_progress") add("done", t("action.finish"), "CircleCheck");
-    if (task.status === "done" || task.status === "canceled") add("reopen", t("action.reopen"), "RotateCcw");
+    if (isArchived(task)) add("reopen", t("action.reopen"), "RotateCcw");
     else add("cancel", t("action.cancelTask"), "CircleSlash", true);
-    if (task.status === "canceled") add("delete", t("action.delete"), "Trash2", true);
   }
+  const deletion = cardDeleteAction(card);
+  if (deletion) add(deletion.kind, t(deletion.labelKey), deletion.icon, deletion.danger);
   useEffect(() => { const timer = setTimeout(() => focusView(refs.current.get(0)), 0); return () => clearTimeout(timer); }, []);
   useBoardKeys(root, (event) => {
     if (event.key === "Escape") { onClose(); return true; }

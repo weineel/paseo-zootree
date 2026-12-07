@@ -1,4 +1,4 @@
-import type { Action, Board, Outcome } from "../shared/rpc.ts";
+import { isArchived, type Action, type Board, type Outcome } from "../shared/rpc.ts";
 import { tokens } from "./design-system.ts";
 
 export const lanes = [
@@ -71,8 +71,15 @@ export function primaryAction(card: Card) {
   const task = card.task;
   if (task.followUp) return { kind: "retry", labelKey: retryLabels[task.followUp], icon: "RotateCw" } as const;
   if (task.status === "pending") return { kind: "start", labelKey: "action.start", icon: "Play" } as const;
-  if (task.status === "done" || task.status === "canceled") return { kind: "reopen", labelKey: "action.reopen", icon: "RotateCcw" } as const;
+  if (isArchived(task)) return { kind: "reopen", labelKey: "action.reopen", icon: "RotateCcw" } as const;
   return { kind: "open", labelKey: "action.open", icon: "ArrowUpRight" } as const;
+}
+
+export function cardDeleteAction(card: Card) {
+  if (card.kind === "backlog" || isArchived(card.task)) {
+    return { kind: "delete", labelKey: "action.deleteItem", icon: "Trash2", danger: true } as const;
+  }
+  return null;
 }
 
 /** Arrow navigation skips empty lanes; it never invokes a lifecycle action. */

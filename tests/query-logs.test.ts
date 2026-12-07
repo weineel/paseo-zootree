@@ -342,6 +342,33 @@ test("adding operation history never expires a running operation or a confirmati
   assert.equal(result.operations.length, 44);
 });
 
+test("Backlog deletion reports a pending save and succeeds when retried", async (t) => {
+  const { board } = await fixture(t);
+  const paseo = {} as PluginHandlerContext["paseo"];
+  await board.act({ kind: "save-backlog", title: "Draft", description: "" }, paseo);
+  const [{ id }] = (await board.query(request())).backlog;
+  const saveId = randomUUID();
+  board.submit(saveId, { kind: "save-backlog", id, title: "Edited draft", description: "", repos: [] }, paseo);
+  const deleteId = randomUUID();
+  const input = { kind: "delete-backlog", id } as const;
+  const blocked = board.submit(deleteId, input, paseo);
+  assert.equal(blocked.id, deleteId);
+  assert.deepEqual(blocked.result, { state: "error", message: msg("error.taskBusy") });
+  assert.deepEqual(board.submit(deleteId, input, paseo).result, blocked.result);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const saved = await board.query(request());
+  assert.equal(saved.operations.find((job) => job.id === saveId)?.result?.state, "ok");
+  assert.equal(saved.operations.filter((job) => job.id === deleteId).length, 1);
+  assert.equal(saved.backlog[0].title, "Edited draft");
+
+  const retry = randomUUID();
+  board.submit(retry, input, paseo);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const deleted = await board.query(request());
+  assert.equal(deleted.operations.find((job) => job.id === retry)?.result?.state, "ok");
+  assert.deepEqual(deleted.backlog, []);
+});
+
 const binary = process.env.ZOOTREE_TEST_BIN;
 test("real Zootree description queries return per-lane totals while complete snapshots stay complete", { skip: !binary }, async (t) => {
   const directory = await realpath(await mkdtemp(join(process.cwd(), ".q")));

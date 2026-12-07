@@ -1,11 +1,14 @@
 import { messageText, errorMatches } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { Action, Detail } from "../shared/rpc.ts";
+import { msg } from "../shared/messages.ts";
 import { BoardService } from "../server/board.ts";
 import { State } from "../server/state.ts";
 import { exec, OperationPending, Zootree, ZootreeError } from "../server/zootree.ts";
@@ -162,6 +165,73 @@ test("a reused task name cannot delete a different task", async (t) => {
   const result = await board.act({ kind: "delete", name: "calm-fox", createdAt: "old" }, {} as PluginHandlerContext["paseo"]);
   assert.equal(result.state, "error");
   assert.equal(mutate.mock.callCount(), 0);
+});
+
+test("workspace details from Zootree 0.2.6 retain the latest reopen time", async (t) => {
+  const root = await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-info-`);
+  const config = join(root, "config.toml");
+  const server = createServer((request, response) => {
+    response.end(JSON.stringify(request.url === "/status" ? {
+      version: "0.2.6", protocol_version: 1, min_compatible_protocol_version: 1, started_at: "2026-12-04T00:00:00Z",
+      capabilities: ["read_api", "operations", "branch_switch_confirmation", "archived_workspace_cleanup"],
+    } : {
+      name: "done-task", title: "Delete", description: "", status: "done", created_at: "2026-12-04T00:00:00Z",
+      workspace_dir: join(root, "gone"), branch: "zootree/done-task", repos: [],
+      events: [
+        { action: "reopened", timestamp: "2026-12-05T00:00:00Z" },
+        { action: "reopened", timestamp: "2026-12-06T00:00:00Z" },
+        { action: "done", timestamp: "2026-12-07T00:00:00Z" },
+      ],
+    }));
+  });
+  t.after(async () => { server.close(); await rm(root, { recursive: true, force: true }); });
+  if (process.platform === "win32") server.listen(0, "127.0.0.1");
+  else server.listen(join(root, "s"));
+  await once(server, "listening");
+  const address = server.address()!;
+  const endpoint = typeof address === "string" ? address : `127.0.0.1:${address.port}`;
+  await mkdir(join(root, "daemon"));
+  await writeFile(join(root, "daemon", "v0.2.json"), JSON.stringify({ endpoint, token: "fixture", protocol_version: 1 }));
+  const zootree = new Zootree();
+  t.mock.method(zootree, "diagnose", async () => ({ path: "/fixture/zootree", config, version: "0.2.6", error: null }));
+  assert.equal((await zootree.info("done-task")).reopened_at, "2026-12-06T00:00:00Z");
+});
+
+test("a task that reopened during cleanup does not proceed to Paseo or record deletion", async (t) => {
+  const root = await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-dd-race-`);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const zootree = new Zootree(), state = new State(join(root, "board.json"));
+  const task: Detail = { name: "done-task", title: "Delete", description: "", status: "done", created_at: "2026-12-04T00:00:00Z", workspace_dir: join(root, "gone"), branch: "zootree/done-task", repos: [] };
+  state.update((value) => { value.tasks[task.name] = { createdAt: task.created_at, workspaceId: "fixture" }; });
+  const board = new BoardService(zootree, state);
+  const projects = t.mock.fn(async () => ({ projects: [] }));
+  const paseo = { projects: { list: projects }, workspaces: { ref: () => null } } as unknown as PluginHandlerContext["paseo"];
+  t.mock.method(zootree, "info", async () => ({ ...task }));
+  t.mock.method(zootree, "supports", async () => true);
+  const mutate = t.mock.method(zootree, "mutate", async () => {
+    task.reopened_at = "2026-12-07T00:00:00Z";
+    return { id: "cleanup", workspace: task.name, status: "succeeded", output: [], error: null, canceled: null };
+  });
+  const input = { kind: "delete", name: task.name, createdAt: task.created_at } satisfies Action;
+  assert.deepEqual(await board.act(input, paseo), { state: "error", message: msg("error.taskChanged") });
+  assert.equal(mutate.mock.callCount(), 1);
+  assert.equal(projects.mock.callCount(), 0);
+});
+
+test("deleting a new task cannot observe a still-pending deletion of its old name", async (t) => {
+  const root = await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-dd-reuse-`);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const zootree = new Zootree(), state = new State(join(root, "board.json"));
+  const input = { kind: "delete", name: "done-task", createdAt: "2026-12-07T00:00:00Z" } satisfies Action;
+  const old = { id: randomUUID(), input: { ...input, createdAt: "2026-12-04T00:00:00Z" }, operationId: "old-prune" };
+  state.update((value) => { value.operations.push(old); });
+  t.mock.method(zootree, "wait", async () => new Promise<never>(() => {}));
+  const board = new BoardService(zootree, state);
+  const id = randomUUID();
+  const result = board.submit(id, input, {} as PluginHandlerContext["paseo"]);
+  assert.equal(result.id, id);
+  assert.deepEqual(result.input, input);
+  assert.deepEqual(result.result, { state: "error", message: msg("error.taskBusy") });
 });
 
 test("an archived task blocks only repositories whose worktree paths remain", async (t) => {

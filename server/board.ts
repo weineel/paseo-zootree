@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { agentConfig, boardQueryRequest, laneIds, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type BoardQuery, type BoardQueryRequest, type Detail, type LogReport, type Outcome, type RegisteredSelection, type RepoRequest, type RepoSelection, type Workspace } from "../shared/rpc.ts";
+import { agentConfig, boardQueryRequest, isArchived, laneIds, taskPrompt, name as workspaceName, type Action, type Board, type BoardOperation, type BoardQuery, type BoardQueryRequest, type Detail, type LogReport, type Outcome, type RegisteredSelection, type RepoRequest, type RepoSelection, type Workspace } from "../shared/rpc.ts";
 import { State, type TaskState, type TrackedOperation } from "./state.ts";
 import { OperationPending, Zootree, ZootreeError, type Operation } from "./zootree.ts";
 import { removePaseoProject, renamePaseoProject } from "./paseo-projects.ts";
@@ -51,10 +51,6 @@ function outcomeFor(error: unknown): Outcome {
     }
   }
   return { state: "error", message: withDetails(errorMessage(error), backupMessages(error instanceof ZootreeError ? error.operation : undefined)) };
-}
-
-function archived(task: Workspace) {
-  return task.status === "done" || task.status === "canceled";
 }
 
 async function directoryExists(path: string): Promise<boolean> {
@@ -248,7 +244,7 @@ export class BoardService {
       }
       fallback.workspaces = await Promise.all(tasks.value.map(async (task) => {
         const info = stateFor(task, saved.tasks[task.name]);
-        const needsArchive = archived(task) && (info.workspaceId || info.projectId) && !info.paseoCleanupComplete
+        const needsArchive = isArchived(task) && (info.workspaceId || info.projectId) && !info.paseoCleanupComplete
           && (info.followUp === "archive" || !(await directoryExists(task.workspace_dir).catch(() => false)));
         if (needsArchive && paseo && info.followUp !== "archive" && this.busy.size === 0
             && !saved.operations.some((entry) => !entry.result)) {
@@ -272,13 +268,18 @@ export class BoardService {
 
   submit(id: string, input: Action, paseo: Paseo): BoardOperation {
     const operations = this.state.read().operations;
-    const existing = operations.find((entry) => entry.id === id || (!entry.result && actionKey(input) !== undefined
-      && actionKey(entry.input) === actionKey(input)));
-    if (existing) {
+    const key = actionKey(input);
+    const existing = operations.find((entry) => entry.id === id)
+      ?? operations.find((entry) => !entry.result && key !== undefined && actionKey(entry.input) === key);
+    const deleting = input.kind === "delete-backlog" || input.kind === "delete"
+      || existing?.input.kind === "delete-backlog" || existing?.input.kind === "delete";
+    const reusedName = input.kind === "delete" && existing?.input.kind === "delete" && existing.input.createdAt !== input.createdAt;
+    const blocked = existing && existing.id !== id && (reusedName || (deleting && existing.input.kind !== input.kind));
+    if (existing && !blocked) {
       if (!existing.result) this.process(existing, paseo);
       return existing;
     }
-    const record = { id, input };
+    const record: TrackedOperation = { id, input, ...(blocked ? { result: { state: "error", message: msg("error.taskBusy") } } : {}) };
     this.state.update((state) => {
       const olderResults = state.operations.filter((entry) => entry.result && !needsOperationConfirmation(entry));
       const expired = new Set(olderResults.slice(0, Math.max(0, olderResults.length - 40)).map((entry) => entry.id));
@@ -286,7 +287,7 @@ export class BoardService {
       state.operations.push(record);
       syncOperationLogs(state);
     });
-    this.process(record, paseo);
+    if (!record.result) this.process(record, paseo);
     return record;
   }
 
@@ -371,7 +372,7 @@ export class BoardService {
     const blockers: string[] = [];
     for (const task of tasks) {
       if (!task.repos.some((repo) => repo.name === name)) continue;
-      const retained = !archived(task) || await lstat(join(task.workspace_dir, name)).then(() => true, (error: NodeJS.ErrnoException) => {
+      const retained = !isArchived(task) || await lstat(join(task.workspace_dir, name)).then(() => true, (error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return false;
         throw error;
       });
@@ -474,12 +475,12 @@ export class BoardService {
         return this.complete(input, result, paseo);
       }
       case "open":
-        if (task.status !== "in_progress" && !archived(task)) throw new MessageError(msg("error.workspaceNotReady"));
+        if (task.status !== "in_progress" && !isArchived(task)) throw new MessageError(msg("error.workspaceNotReady"));
         return this.open(task, paseo);
       case "retry":
         if (task.status === "in_progress" && saved.followUp === "launch") return this.launch(task, paseo);
         if (task.status === "in_progress" && saved.followUp === "reopen") return this.open(task, paseo);
-        if (archived(task)) return this.finish(task, paseo);
+        if (isArchived(task)) return this.finish(task, paseo);
         throw new MessageError(msg("error.noRetry"));
       case "done": {
         if (task.status === "done") return this.finish(task, paseo);
@@ -497,7 +498,7 @@ export class BoardService {
       }
       case "cancel":
         if (task.status === "canceled") return this.finish(task, paseo);
-        if (archived(task)) throw new MessageError(msg("error.taskArchived"));
+        if (isArchived(task)) throw new MessageError(msg("error.taskArchived"));
         if (input.continueCleanup && task.status !== "in_progress") throw new MessageError(msg("error.taskChangedRefresh"));
         const request = await this.cleanupRequest(task, input);
         if (request.input.kind !== "cancel") throw new MessageError(msg("error.cleanupCancelMismatch"));
@@ -510,7 +511,7 @@ export class BoardService {
         }, accepted), paseo);
       case "reopen":
         if (task.status === "in_progress" && saved.reopened) return this.open(task, paseo);
-        if (!archived(task)) throw new MessageError(msg("error.reopenRequiresArchived"));
+        if (!isArchived(task)) throw new MessageError(msg("error.reopenRequiresArchived"));
         const result = await this.zootree.mutate(`${operation}/reopen`, {
           no_multiplexer: true, run_agent: false, from: input.from, overwrite: input.overwrite, dry_run: input.preview,
         }, (id) => {
@@ -543,22 +544,34 @@ export class BoardService {
       throw error;
     }
     if (task.created_at !== input.createdAt) throw new MessageError(msg("error.taskChanged"));
-    if (task.status !== "canceled") throw new MessageError(msg("error.deleteRequiresCanceled"));
-    this.save(task, { deleteRequested: true });
+    if (!isArchived(task)) throw new MessageError(msg("error.deleteRequiresArchived"));
+    const verifyTarget = async (requireClean = false) => {
+      const current = await this.zootree.info(task.name);
+      if (current.created_at !== task.created_at || current.status !== task.status || current.reopened_at !== task.reopened_at) {
+        throw new MessageError(msg("error.taskChanged"));
+      }
+      if (requireClean && await directoryExists(current.workspace_dir)) throw new MessageError(msg("error.directoryStillExists"));
+    };
     const saved = stateFor(task, this.state.read().tasks[task.name]);
-    if (!cleaned && !(saved.deleteWorktreesCleaned && !(await directoryExists(task.workspace_dir)))) {
+    const cleanupFor = task.reopened_at ?? task.created_at;
+    // A reopen can recreate worktrees while keeping the original task creation time.
+    const matchesCleanup = (saved.deleteCleanupFor ?? task.created_at) === cleanupFor;
+    if (cleaned && !matchesCleanup) throw new MessageError(msg("error.taskChanged"));
+    const worktreesCleaned = matchesCleanup && saved.deleteWorktreesCleaned;
+    this.save(task, { deleteRequested: true, deleteCleanupFor: cleanupFor, deleteWorktreesCleaned: worktreesCleaned });
+    if (!cleaned && !(worktreesCleaned && !(await directoryExists(task.workspace_dir)))) {
       if (!(await this.zootree.supports("archived_workspace_cleanup"))) {
         throw new MessageError(msg("error.safeDeleteUnsupported"));
       }
+      await verifyTarget();
       await this.zootree.mutate(`/workspaces/${task.name}/cleanup`, {
         expected_created_at: input.createdAt, confirmed_changes: input.changes ?? [],
       }, accepted);
     }
+    await verifyTarget(true);
     this.save(task, { deleteWorktreesCleaned: true });
     const result = await this.finish(task, paseo);
-    const current = await this.zootree.info(task.name);
-    if (current.created_at !== input.createdAt || current.status !== "canceled") throw new MessageError(msg("error.taskChanged"));
-    if (await directoryExists(current.workspace_dir)) throw new MessageError(msg("error.directoryStillExists"));
+    await verifyTarget(true);
     await this.zootree.mutate(`/workspaces/${task.name}`, { expected_created_at: input.createdAt }, accepted, undefined, "DELETE");
     clear();
     return result;
@@ -719,7 +732,7 @@ export class BoardService {
     this.save(task, {
       workspaceId: ref.id, projectId: ref.projectId ?? undefined, workspacePath, workspaceSourcePath: resolve(task.workspace_dir),
       workspaceTitlePending: titlePending || undefined, archivedInPaseo: undefined, paseoCleanupComplete: undefined,
-      deleteRequested: undefined, deleteWorktreesCleaned: undefined,
+      deleteRequested: undefined, deleteCleanupFor: undefined, deleteWorktreesCleaned: undefined,
       ...(saved.workspaceId === ref.id ? {} : { agentId: undefined }),
     });
     if (titlePending) {
@@ -818,7 +831,7 @@ export class BoardService {
   }
 
   private async finish(task: Workspace, paseo: Paseo): Promise<Outcome> {
-    if (!archived(task)) throw new MessageError(msg("error.taskStillActive", { status: task.status }));
+    if (!isArchived(task)) throw new MessageError(msg("error.taskStillActive", { status: task.status }));
     const saved = stateFor(task, this.state.read().tasks[task.name]);
     if ((!saved.workspaceId && !saved.projectId) || saved.paseoCleanupComplete) {
       this.save(task, { inReview: false, followUp: undefined, provider: undefined, model: undefined, agentConfig: undefined, prompt: undefined, agentRequest: undefined });
