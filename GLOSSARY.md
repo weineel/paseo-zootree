@@ -87,3 +87,11 @@ _避免_：Paseo 工作区标题、Zootree 工作区名
 **Paseo 工作区标题**
 
 Paseo 项目下工作区显示的标题，首次关联时默认使用对应的 Zootree 工作区标题。
+
+**Zootree 界面语言**
+
+在 Paseo 内使用 Zootree 插件时，插件界面与操作提示采用的语言。它随当前 Paseo 客户端的语言设置变化。
+
+**Zootree 商店语言**
+
+浏览 Paseo 插件市场时，Zootree 上架页的简介、说明和截图采用的语言。
