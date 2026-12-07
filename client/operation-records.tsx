@@ -2,6 +2,7 @@ import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { BackHandler, Pressable, View, type ScrollView as NativeScrollView } from "react-native";
 import type { Action, BoardOperation } from "../shared/rpc.ts";
+import { isOperationConfirmation } from "./layout-model.ts";
 import { tokens } from "./design-system.ts";
 import { Button, Glyph, Label, ModalScope, Row, useColors, useModalDismiss, useModalScope, usePalette, useUi } from "./ui.tsx";
 import { focusView, useDialogFocus } from "./web.ts";
@@ -10,7 +11,7 @@ const actionLabels: Record<Action["kind"], string> = {
   "save-backlog": "保存 Backlog", "delete-backlog": "删除 Backlog", create: "创建 TODO", review: "更新任务标记",
   start: "启动任务", open: "打开工作区", retry: "重试 Paseo 步骤", done: "完成任务", cancel: "取消任务", delete: "删除取消任务", reopen: "重开任务",
 };
-const needsConfirmation = (job: BoardOperation) => !!job.result && ["switches", "uncommitted", "preview"].includes(job.result.state);
+const needsConfirmation = (job: BoardOperation) => isOperationConfirmation(job.result);
 
 /** Only failures observed after the first board read produce an unread alert. */
 export function useOperationAlerts(operations: BoardOperation[] | undefined, reading: boolean) {

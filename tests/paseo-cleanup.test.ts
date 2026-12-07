@@ -177,3 +177,37 @@ test("removing only a directory alias must not remove a project whose real direc
   if (result.state === "error") assert.match(result.message, /实际目录仍存在/);
   assert.deepEqual(f.controls.removed, []);
 });
+
+test("a recorded old cancellation resumes in Zootree and reports the backup before Paseo cleanup", async (t) => {
+  const f = await fixture(t, { keep: true });
+  f.task.status = "in_progress";
+  f.task.repos = [{ name: "app", target_branch: "main" }];
+  const worktree = join(f.task.workspace_dir, "app");
+  const id = "aaf6c71c-4f0e-4eae-ac35-a5ac7cf7871b";
+  const input = { kind: "cancel", clean: true, name: f.task.name, createdAt: f.task.created_at } as const;
+  f.state.update((state) => state.operations.push({
+    id, input,
+    result: { state: "error", message: `git command failed:\n  command: git -C /source/app worktree remove --force ${worktree}\n  error: error: failed to delete '${worktree}': Directory not empty` },
+  }));
+  const gitdir = "/source/app/.git/worktrees/app";
+  f.state.update((state) => state.operations.push({
+    id: "948d63ad-28b6-4719-bb6d-1e420faaeb72", input,
+    result: { state: "error", message: `git command failed:\n  command: git -C ${worktree} status --porcelain -z --untracked-files=all\n  error: fatal: not a git repository: ${gitdir}` },
+  }));
+  t.mock.method(f.zootree, "supports", async () => true);
+  t.mock.method(f.zootree, "mutate", async (path: string, body: object) => {
+    assert.equal(path, `/workspaces/${f.task.name}/cancel`);
+    assert.deepEqual(body, { no_clean: false, confirmed_changes: [], confirmed_processes: [],
+      cleanup_recovery: { expected_created_at: f.task.created_at, legacy_path: worktree, legacy_gitdir: gitdir } });
+    assert.deepEqual(f.controls.removed, []);
+    await rm(f.task.workspace_dir, { recursive: true });
+    f.task.status = "canceled";
+    return { output: [`Backup: ${f.root}/saved/app`] };
+  });
+  const board = await f.board.snapshot();
+  assert.equal(board.workspaces[0].cleanup_pending, "cancel");
+  assert.equal(board.operations[0].result?.state === "error" && board.operations[0].result.cleanup, "cancel");
+  const result = await f.board.act({ ...input, continueCleanup: id }, f.paseo);
+  assert.deepEqual(result, { state: "ok", warnings: [`备份路径：${f.root}/saved/app`] });
+  assert.deepEqual(f.controls.removed, ["project-1"]);
+});

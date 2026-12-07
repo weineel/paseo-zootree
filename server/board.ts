@@ -10,11 +10,19 @@ import { registrationFailure, Repositories } from "./repositories.ts";
 
 type Paseo = PluginHandlerContext["paseo"];
 type Track = (id: string) => void;
+type CleanupAction = Extract<Action, { kind: "done" | "cancel" }>;
 type CreateAction = Extract<Action, { kind: "create" }>;
 
 function actionKey(input: Action) {
   if ("name" in input) return input.name;
   return input.id;
+}
+
+function backupMessages(operation: Operation | undefined) {
+  return operation?.output.flatMap((line) => {
+    const text = line.trimStart();
+    return text.startsWith("Backup: ") ? [`备份路径：${text.slice("Backup: ".length)}`] : [];
+  }) ?? [];
 }
 
 function outcomeFor(error: unknown): Outcome {
@@ -28,12 +36,19 @@ function outcomeFor(error: unknown): Outcome {
     if (error.detail.code === "branch_switch_confirmation_required" && error.detail.switches) {
       return { state: "switches", switches: error.detail.switches };
     }
+    if (error.detail.code === "cleanup_processes" && error.detail.processes) {
+      return { state: "cleanup-processes", processes: error.detail.processes };
+    }
+    if (error.detail.code === "cleanup_pending" && error.detail.cleanup_operation) {
+      return { state: "error", cleanup: error.detail.cleanup_operation, cleanupId: error.detail.cleanup_id,
+        message: [error.message, ...backupMessages(error.operation)].join("\n") };
+    }
     if (error.detail.code === "confirmation_required") {
       if (error.detail.changes) return { state: "uncommitted", changes: error.detail.changes };
       return { state: "error", message: "此 Zootree 版本无法按确认范围清理未提交改动。可以取消并保留 worktree，或升级 Zootree 后再清理。" };
     }
   }
-  return { state: "error", message: message(error) };
+  return { state: "error", message: [message(error), ...backupMessages(error instanceof ZootreeError ? error.operation : undefined)].join("\n") };
 }
 
 function archived(task: Workspace) {
@@ -56,6 +71,34 @@ function stateFor(task: Workspace, metadata?: TaskState): TaskState {
 
 function sameDirectory(left: string | undefined, right: string) {
   return !!left && isAbsolute(left) && resolve(left) === resolve(right);
+}
+
+function legacyCleanupPath(job: BoardOperation, task: Workspace | undefined): string | undefined {
+  if (!task || job.result?.state !== "error" || (job.input.kind !== "done" && job.input.kind !== "cancel")
+      || !job.input.clean || job.input.name !== task.name || job.input.createdAt !== task.created_at) return;
+  const recorded = job.result.message.match(/^\s*command: git -C .+? worktree remove (?:--force )?(.+)$/m)?.[1];
+  if (!recorded || !job.result.message.includes(`failed to delete '${recorded}': Directory not empty`)) return;
+  return task.repos.some((repo) => sameDirectory(recorded, join(task.workspace_dir, repo.name))) ? recorded : undefined;
+}
+
+function currentLegacyCleanupPath(job: BoardOperation, task: Workspace | undefined, records: BoardOperation[]) {
+  const path = legacyCleanupPath(job, task);
+  if (!path || !task) return;
+  const lifecycle = records.filter((entry) => (entry.input.kind === "done" || entry.input.kind === "cancel" || entry.input.kind === "reopen")
+    && entry.input.name === task.name && entry.input.createdAt === task.created_at);
+  const index = lifecycle.findIndex((entry) => entry.id === job.id);
+  if (index < 0 || lifecycle.slice(index + 1).some((entry) => entry.result?.state === "ok")) return;
+  // Older records carry no timestamp. A successful reopen in the same
+  // operation history establishes the order within the current task.
+  if (task.reopened_at && !lifecycle.slice(0, index).some((entry) => entry.input.kind === "reopen" && entry.result?.state === "ok")) return;
+  for (const subsequent of lifecycle.slice(index + 1)) {
+    if (subsequent.result?.state !== "error" || subsequent.input.kind !== job.input.kind) continue;
+    const lines = subsequent.result.message.split("\n").map((line) => line.trim());
+    if (!lines.some((line) => line.startsWith(`command: git -C ${path} status `))) continue;
+    const gitdir = lines.find((line) => line.startsWith("error: fatal: not a git repository: "))
+      ?.slice("error: fatal: not a git repository: ".length);
+    if (gitdir && isAbsolute(gitdir)) return { path, gitdir };
+  }
 }
 
 export class BoardService {
@@ -84,6 +127,22 @@ export class BoardService {
       fallback.repos = await Promise.all(fallback.repos.map(async (repo) => ({ ...repo,
         blockedBy: await this.repoBlockers(repo.name, tasks.value).catch((error) => [`无法核对任务目录：${message(error)}`]),
       })));
+      const tasksByName = new Map(tasks.value.filter((task) => task.status === "in_progress").map((task) => [task.name, task]));
+      const legacyFailures = saved.operations.filter((job) => "name" in job.input
+        && currentLegacyCleanupPath(job, tasksByName.get(job.input.name), saved.operations));
+      if (legacyFailures.length && await this.zootree.supports("worktree_cleanup_recovery").catch(() => false)) {
+        const ids = new Set(legacyFailures.map((job) => job.id));
+        fallback.operations = saved.operations.map((job) => ids.has(job.id) && job.result?.state === "error"
+          && (job.input.kind === "done" || job.input.kind === "cancel")
+          ? { ...job, result: { ...job.result, cleanup: job.input.kind } } : job);
+      }
+      const cleanupByTask = new Map<string, NonNullable<Workspace["cleanup_pending"]>>();
+      for (const job of fallback.operations) {
+        if (job.result?.state === "error" && job.result.cleanup && !job.result.cleanupId && "name" in job.input
+            && tasksByName.get(job.input.name)?.created_at === job.input.createdAt) {
+          cleanupByTask.set(job.input.name, job.result.cleanup);
+        }
+      }
       fallback.workspaces = await Promise.all(tasks.value.map(async (task) => {
         const info = stateFor(task, saved.tasks[task.name]);
         const needsArchive = archived(task) && (info.workspaceId || info.projectId) && !info.paseoCleanupComplete
@@ -94,6 +153,7 @@ export class BoardService {
         }
         return {
           ...task,
+          cleanup_pending: task.cleanup_pending ?? cleanupByTask.get(task.name),
           followUp: needsArchive ? "archive" as const
             : task.status === "in_progress" && info.followUp !== "archive" ? info.followUp ?? null : null,
           inReview: task.status === "in_progress" && info.inReview === true,
@@ -321,21 +381,28 @@ export class BoardService {
         if (task.status === "done") return this.finish(task, paseo);
         if (task.status !== "in_progress") throw new Error("只有进行中的任务可以完成。");
         // Older saved operations omit repos and retain their original all-repo behavior.
-        const repos = input.repos ?? task.repos.map((repo) => repo.name);
+        const request = await this.cleanupRequest(task, input);
+        if (request.input.kind !== "done") throw new Error("清理操作与原完成操作不匹配。");
+        const original = request.input;
+        const repos = original.repos ?? task.repos.map((repo) => repo.name);
         return this.complete(input, await this.zootree.mutate(`${operation}/done`, {
           repos, no_merge: repos.length === 0,
-          strategy: input.strategy, push: repos.length > 0 && input.push, force: input.force, no_clean: !input.clean,
-          confirmed_switches: input.switches ?? [],
+          strategy: original.strategy, push: repos.length > 0 && original.push, force: original.force, no_clean: !original.clean,
+          confirmed_switches: original.switches ?? [], ...request.body,
         }, accepted), paseo);
       }
       case "cancel":
         if (task.status === "canceled") return this.finish(task, paseo);
         if (archived(task)) throw new Error("任务已归档。");
+        if (input.continueCleanup && task.status !== "in_progress") throw new Error("此任务已变更，请刷新。");
+        const request = await this.cleanupRequest(task, input);
+        if (request.input.kind !== "cancel") throw new Error("清理操作与原取消操作不匹配。");
         const scoped = await this.zootree.supports("scoped_cancel_confirmation");
         if (input.changes && !scoped) throw new Error("Zootree 不支持按范围确认，请升级后再清理。");
         return this.complete(input, await this.zootree.mutate(`${operation}/cancel`, {
           no_clean: !input.clean,
-          ...(scoped ? { confirmed_changes: input.changes ?? [] } : { confirmed_uncommitted: !input.clean }),
+          ...(scoped ? { confirmed_changes: input.changes ?? request.input.changes ?? [] } : { confirmed_uncommitted: !input.clean }),
+          ...request.body,
         }, accepted), paseo);
       case "reopen":
         if (task.status === "in_progress" && saved.reopened) return this.open(task, paseo);
@@ -478,15 +545,44 @@ export class BoardService {
     return { state: "ok" };
   }
 
+  private async cleanupRequest(task: Workspace, input: CleanupAction) {
+    if (!input.clean || !await this.zootree.supports("worktree_cleanup_recovery")) {
+      if (input.continueCleanup) throw new Error("当前操作无法继续清理，请核对任务状态和 Zootree 版本。");
+      return { input, body: {} };
+    }
+    const body = { confirmed_processes: input.processes ?? [] };
+    if (!input.continueCleanup) return { input, body };
+    const records = this.state.read().operations;
+    const previous = records.find((entry) => entry.id === input.continueCleanup);
+    if (!previous || previous.result?.state !== "error" || previous.input.kind !== input.kind
+        || previous.input.name !== task.name || previous.input.createdAt !== task.created_at || !previous.input.clean) {
+      throw new Error("找不到该任务原来的清理操作，请刷新后再试。");
+    }
+    const legacy = currentLegacyCleanupPath(previous, task, records);
+    if (!legacy && previous.result.cleanup !== input.kind) throw new Error("原操作缺少继续清理所需的记录。");
+    if (previous.result.cleanupId && previous.result.cleanupId !== task.cleanup_pending_id) {
+      throw new Error("清理记录已变更，请刷新后查看当前任务。");
+    }
+    return { input: previous.input, body: { ...body, cleanup_recovery: {
+      expected_created_at: task.created_at,
+      ...(legacy ? { legacy_path: legacy.path, legacy_gitdir: legacy.gitdir } : {}),
+      ...(previous.result.cleanupId ? { expected_plan_id: previous.result.cleanupId } : {}),
+    },
+    } };
+  }
+
   private async complete(input: Action, operation: Operation, paseo: Paseo): Promise<Outcome> {
-    const warnings = operation.output.filter((line) => line.trimStart().startsWith("warning:"));
+    const warnings = [...operation.output.filter((line) => line.trimStart().startsWith("warning:")), ...backupMessages(operation)];
     if (input.kind === "reopen" && input.preview) return { state: "preview", lines: operation.output };
     if ("name" in input && ["start", "reopen", "done", "cancel"].includes(input.kind)) {
       const task = await this.zootree.info(input.name);
       if (task.created_at !== input.createdAt) throw new Error("任务已变更，请刷新看板。");
       if (input.kind === "start") return this.launch(task, paseo);
       if (input.kind === "reopen") return this.open(task, paseo);
-      const result = await this.finish(task, paseo);
+      const result = await this.finish(task, paseo).catch((error) => {
+        if (!warnings.length) throw error;
+        throw new Error([message(error), ...warnings].join("\n"));
+      });
       if (result.state === "ok" && warnings.length) return { ...result, warnings };
       return result;
     }

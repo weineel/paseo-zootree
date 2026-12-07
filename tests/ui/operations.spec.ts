@@ -179,3 +179,30 @@ test("closing records after desktop details resize to a phone returns to the boa
   await page.getByRole("button", { name: "操作记录", exact: true }).click();
   await expect(page.getByTestId("zootree-operations")).toBeVisible();
 });
+
+test("a failed cancellation can continue cleanup from its operation result", async ({ page }) => {
+  const id = "654872fa-ddb0-4a90-b4d1-34d3cf910606";
+  const input = { kind: "cancel", name: "calm-forest", createdAt: "2026-11-28T00:00:00Z", clean: true } as const;
+  const job: BoardOperation = { id, input, result: { state: "error", message: "目录仍在，Git 登记已移除。", cleanup: "cancel" } };
+  await openBoard(page, [job]);
+  await page.evaluate(() => {
+    const task = window.fixture.board.workspaces.find((entry) => entry.name === "calm-forest");
+    if (task) task.cleanup_pending = "cancel";
+    window.fixture.refresh();
+  });
+  await page.getByRole("button", { name: "操作记录", exact: true }).click();
+  await page.getByRole("button", { name: "查看结果", exact: true }).click();
+  await page.getByRole("button", { name: "继续清理", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.fixture.actions)).toEqual([{ ...input, continueCleanup: id }]);
+});
+
+test("cleanup preflight shows the process and allows the user to continue", async ({ page }) => {
+  const input = { kind: "cancel", name: "calm-forest", createdAt: "2026-11-28T00:00:00Z", clean: true } as const;
+  const processes = [{ pid: 42000, command: "node" }];
+  await openBoard(page, [{ id: "54e86dfa-1c86-4a87-be04-d90d690b5f55", input, result: { state: "cleanup-processes", processes } }]);
+  await page.getByRole("button", { name: "操作记录", exact: true }).click();
+  await page.getByRole("button", { name: "查看确认", exact: true }).click();
+  await expect(page.getByText("node (PID 42000)")).toBeVisible();
+  await page.getByRole("button", { name: "继续操作", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.fixture.actions)).toEqual([{ ...input, processes }]);
+});

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { BackHandler, Keyboard, View } from "react-native";
 import { actionRpc, boardRpc, dismissOperationRpc, stopOperationRpc, draftIdRpc, type Action, type Board, type BoardOperation } from "../shared/rpc.ts";
 import { CancelForm, DoneForm, DraftForm, ReopenForm, StartForm, workspaceTarget } from "./forms.tsx";
-import { confirmedRequest, type Backlog, type Card, type Confirmation, type Task } from "./layout-model.ts";
+import { confirmedRequest, isOperationConfirmation, type Backlog, type Card, type Confirmation, type Task } from "./layout-model.ts";
 import { BoardView, type CardAction } from "./board-view.tsx";
 import { Button, FormFrame, FormModal, Label, Note, Surface, useColors, useInitialFocus } from "./ui.tsx";
 import { webDocument, type KeyInput } from "./web.ts";
@@ -36,8 +36,8 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   const currentView = useRef(operationView); currentView.current = operationView;
   const board = query.data;
   const job = board?.operations.find((entry) => entry.id === operationView);
-  const confirmation: Confirmation | null = job?.result && ["switches", "uncommitted", "preview"].includes(job.result.state)
-    ? { id: job.id, request: job.input, result: job.result as Confirmation["result"] } : null;
+  const confirmation: Confirmation | null = job && isOperationConfirmation(job.result)
+    ? { id: job.id, request: job.input, result: job.result } : null;
 
   const operate = async (fn: () => Promise<void>) => {
     if (pending.current) return;
@@ -133,6 +133,10 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     }
     setOperationView(null);
   };
+  const continueCleanup = () => {
+    if (!job || (job.input.kind !== "done" && job.input.kind !== "cancel")) return;
+    submit({ ...job.input, continueCleanup: job.id });
+  };
   const formTitle = dialog?.type === "create" ? "创建 TODO" : dialog?.type === "backlog" ? dialog.item ? "编辑 Backlog" : "新建 Backlog"
     : dialog?.type === "start" ? "启动任务" : dialog?.type === "done" ? "完成任务" : dialog?.type === "cancel" ? "取消任务" : dialog?.type === "delete" ? "删除取消任务？" : "重开任务";
   const formProps = { hostId: host.id, busy, submit: (request: Action) => {
@@ -164,16 +168,22 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
         {operationView && (confirmation ? <ConfirmationView value={confirmation} busy={busy}
           onExit={requestClose} onConfirm={() => { const next = confirmedRequest(confirmation); if (next) submit(next, confirmation.id); }} />
           : <OperationView job={job} busy={busy} returnToRecords={recordsOpen} onClose={close} onStop={() => requestStop(operationView)}
+            onContinueCleanup={job?.result?.state === "error" && job.result.cleanup === job.input.kind
+              && board?.workspaces.some((task) => "name" in job.input && task.name === job.input.name
+                && task.created_at === job.input.createdAt && task.status === "in_progress"
+                && (job.result?.state !== "error" || (job.result.cleanupId
+                  ? job.result.cleanupId === task.cleanup_pending_id : task.cleanup_pending === job.result.cleanup))) ? continueCleanup : undefined}
             onBack={dialog && job?.result?.state === "error" ? returnToForm : undefined} />)}
     </FormModal>
   </>;
 }
 
-function OperationView({ job, busy, returnToRecords, onClose, onStop, onBack }: {
-  job?: BoardOperation; busy: boolean; returnToRecords: boolean; onClose: () => void; onStop: () => void; onBack?: () => void;
+function OperationView({ job, busy, returnToRecords, onClose, onStop, onBack, onContinueCleanup }: {
+  job?: BoardOperation; busy: boolean; returnToRecords: boolean; onClose: () => void; onStop: () => void; onBack?: () => void; onContinueCleanup?: () => void;
 }) {
   const result = job?.result;
   return <FormFrame footer={<>
+    {onContinueCleanup && <Button label="继续清理" primary disabled={busy} onPress={onContinueCleanup} />}
     {onBack && <Button label="返回表单" onPress={onBack} />}
     {!result && job?.operationId && <Button label="请求停止" icon="Square" danger disabled={busy} onPress={onStop} />}
     <Button label={returnToRecords ? "返回操作记录" : result ? "返回任务列表" : "先返回任务列表"} primary onPress={onClose} />
@@ -189,11 +199,12 @@ function OperationView({ job, busy, returnToRecords, onClose, onStop, onBack }: 
 
 function ConfirmationView({ value, busy, onExit, onConfirm }: { value: Confirmation; busy: boolean; onExit: () => void; onConfirm: () => void }) {
   const c = useColors(), { result } = value;
-  const title = result.state === "switches" ? "确认切换分支" : result.state === "preview" ? "确认覆盖 worktree" : "确认丢弃未提交改动";
+  const title = result.state === "switches" ? "确认切换分支" : result.state === "preview" ? "确认覆盖 worktree"
+    : result.state === "cleanup-processes" ? "工作区仍有进程运行" : "确认丢弃未提交改动";
   return <FormFrame fitContent footer={<>
     <Button label="退出操作" disabled={busy} onPress={onExit} />
-    <Button label={result.state === "switches" ? "确认切换并继续" : result.state === "preview" ? "确认覆盖并重开" : value.request.kind === "delete" ? "确认丢弃并删除" : "确认丢弃并取消"}
-      primary={result.state === "switches"} danger={result.state !== "switches"} disabled={busy} onPress={onConfirm} />
+    <Button label={result.state === "switches" ? "确认切换并继续" : result.state === "preview" ? "确认覆盖并重开" : result.state === "cleanup-processes" ? "继续操作" : value.request.kind === "delete" ? "确认丢弃并删除" : "确认丢弃并取消"}
+      primary={result.state === "switches" || result.state === "cleanup-processes"} danger={result.state === "uncommitted" || result.state === "preview"} disabled={busy} onPress={onConfirm} />
   </>}>
     <Label bold variant="lg">{title}</Label>
     {result.state === "switches" ? <>
@@ -205,6 +216,9 @@ function ConfirmationView({ value, busy, onExit, onConfirm }: { value: Confirmat
     </> : result.state === "preview" ? <>
       <Note danger>覆盖会删除所列路径内的未提交和未跟踪文件。</Note>
       {result.lines.map((line, index) => <Label key={index} selectable mono variant="read">{line}</Label>)}
+    </> : result.state === "cleanup-processes" ? <>
+      <Note>这些进程正在使用工作区。你可以先停止它们，也可以继续。</Note>
+      {result.processes.map((process) => <Label key={process.pid} mono selectable>{process.command} (PID {process.pid})</Label>)}
     </> : <><Note danger>继续会删除以下仓库中已确认的未提交改动。</Note>
       {result.changes.map((change) => <Label key={change.repo} selectable mono>{change.repo}</Label>)}
     </>}

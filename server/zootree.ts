@@ -6,13 +6,14 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { branchSwitch, cancelChange, detail, repo, workspace, type Diagnostics } from "../shared/rpc.ts";
+import { branchSwitch, cancelChange, cleanupOperation, cleanupProcess, detail, repo, workspace, type Diagnostics } from "../shared/rpc.ts";
 
 export const exec = promisify(execFile);
 const minimum = "0.2.3";
 const installHelp = "请在 Paseo daemon 主机安装 Zootree 0.2.3，并将 zootree 加入 daemon 的 PATH，或设置 PASEO_ZOOTREE_BIN 为可执行文件绝对路径后重启 daemon。https://github.com/weineel/zootree/releases/tag/v0.2.3";
 const operationError = z.object({
   code: z.string(), message: z.string(), switches: z.array(branchSwitch).optional(),
+  cleanup_operation: cleanupOperation.optional(), cleanup_id: z.string().optional(), processes: z.array(cleanupProcess).optional(),
   repos: z.array(z.string()).optional(), changes: z.array(cancelChange).optional(), operation_id: z.string().optional(),
 });
 const operation = z.object({

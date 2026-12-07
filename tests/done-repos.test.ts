@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -121,4 +121,64 @@ test("real completion scopes merge and push while preserving whole-task cleanup 
       assert.equal(await git(repos[0], "rev-parse", "target"), merged);
     }
   });
+});
+
+test("old cancellation evidence reaches real Zootree and its backup reaches the board", { skip: !binary }, async (t) => {
+  const root = await realpath(await mkdtemp(`${process.env.TMPDIR ?? "/tmp"}/zp-recover-`));
+  const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, PASEO_ZOOTREE_BIN: process.env.PASEO_ZOOTREE_BIN };
+  process.env.HOME = root;
+  process.env.XDG_CONFIG_HOME = join(root, ".config");
+  process.env.PASEO_ZOOTREE_BIN = binary;
+  const zt = (...args: string[]) => exec(binary!, args);
+  t.after(async () => {
+    await zt("daemon", "stop").catch(() => {});
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const source = join(root, "source");
+  await mkdir(source);
+  const git = (...args: string[]) => exec("git", ["-C", source, ...args]);
+  await git("init", "-b", "main");
+  await git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Initial");
+  await zt("repo", "add", source, "--name", "app", "--default-target-branch", "main");
+  await zt("create", "--title", "Recover cancellation", "--description", "Fixture", "--name", "recover",
+    "--branch", "test/recover", "--repos", "app:main");
+  await zt("start", "recover", "--no-multiplexer");
+
+  const state = new State(join(root, "board.json")), board = new BoardService(undefined, state);
+  const task = await board.zootree.info("recover");
+  const worktree = join(task.workspace_dir, "app"), held = join(root, "held");
+  await writeFile(join(worktree, "keep-me"), "remaining files");
+  await rename(worktree, held);
+  await git("worktree", "remove", "--force", worktree);
+  await rename(held, worktree);
+  const id = "983d4b42-dd62-45d4-97a1-745cc938768e";
+  const input = { kind: "cancel", clean: true, name: task.name, createdAt: task.created_at } as const;
+  state.update((data) => data.operations.push({
+    id, input, result: { state: "error",
+      message: `git command failed:\n  command: git -C ${source} worktree remove --force ${worktree}\n  error: error: failed to delete '${worktree}': Directory not empty` },
+  }));
+
+  await assert.rejects(exec("git", ["-C", worktree, "status", "--porcelain", "-z", "--untracked-files=all"]), (error: Error & { stderr?: string }) => {
+    assert.match(error.stderr ?? "", /fatal: not a git repository/);
+    state.update((data) => data.operations.push({
+      id: "aab593e1-b3db-4071-954d-2ad3743937f0", input,
+      result: { state: "error", message: `git command failed:\n  command: git -C ${worktree} status --porcelain -z --untracked-files=all\n  error: ${error.stderr?.trim()}` },
+    }));
+    return true;
+  });
+  const snapshot = await board.snapshot();
+  assert.equal(snapshot.workspaces[0].cleanup_pending, "cancel");
+  const paseo = {} as PluginHandlerContext["paseo"];
+  const result = await board.act({ ...input, continueCleanup: id }, paseo);
+  assert.equal(result.state, "ok", JSON.stringify(result));
+  if (result.state !== "ok") return;
+  const backup = result.warnings?.find((line) => line.startsWith("备份路径："))?.slice("备份路径：".length);
+  assert.ok(backup);
+  assert.equal(await readFile(join(backup, "keep-me"), "utf8"), "remaining files");
+  assert.equal((await board.zootree.info(task.name)).status, "canceled");
+  await assert.rejects(stat(task.workspace_dir), { code: "ENOENT" });
 });

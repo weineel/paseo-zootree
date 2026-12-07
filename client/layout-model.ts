@@ -14,7 +14,12 @@ export type Backlog = Board["backlog"][number];
 export type Card = { kind: "task"; key: string; task: Task } | { kind: "backlog"; key: string; draft: Backlog };
 export type Lane = typeof lanes[number] & { cards: Card[] };
 export type DetailMode = "inline" | "floating" | "sheet";
-export type Confirmation = { request: Action; result: Extract<Outcome, { state: "switches" | "uncommitted" | "preview" }>; id: string };
+export type Confirmation = { request: Action; result: Extract<Outcome, { state: "switches" | "uncommitted" | "preview" | "cleanup-processes" }>; id: string };
+
+export function isOperationConfirmation(result: Outcome | undefined): result is Confirmation["result"] {
+  return result?.state === "switches" || result?.state === "uncommitted"
+    || result?.state === "preview" || result?.state === "cleanup-processes";
+}
 
 function newestFirst(a: { created_at?: string }, b: { created_at?: string }): number {
   const time = (value?: string) => {
@@ -97,6 +102,8 @@ export function confirmedRequest(confirmation: Confirmation): Action | null {
     return { ...request, switches };
   }
   if (result.state === "uncommitted" && (request.kind === "cancel" || request.kind === "delete")) return { ...request, changes: result.changes };
+  if (result.state === "cleanup-processes" && (request.kind === "done" || request.kind === "cancel"))
+    return { ...request, processes: result.processes };
   if (result.state === "preview" && request.kind === "reopen") return { ...request, preview: false };
   return null;
 }

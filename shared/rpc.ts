@@ -16,9 +16,12 @@ export type RepoSelection = z.infer<typeof taskSelection>;
 export function sameRepoSelection(a: RegisteredSelection, b: RepoSelection) {
   return a.name === b.name && a.path === b.path && a.target_branch === b.target_branch;
 }
+export const cleanupOperation = z.enum(["done", "cancel"]);
+export const cleanupProcess = z.object({ pid: z.number().int().positive(), command: z.string() });
 export const workspace = z.object({
   name, title: z.string(), status, workspace_dir: z.string(),
-  branch: z.string(), repos: z.array(repoRef), created_at: z.string(),
+  branch: z.string(), repos: z.array(repoRef), created_at: z.string(), cleanup_pending: cleanupOperation.optional(),
+  cleanup_pending_id: z.string().optional(), reopened_at: z.string().optional(),
 });
 export const detail = workspace.extend({ description: z.string() });
 export function taskPrompt(task: { title: string; description: string }) {
@@ -47,6 +50,7 @@ const card = workspace.extend({
   followUp: followUp.nullable(),
 });
 const workspaceAction = z.object({ name, createdAt: z.string() });
+const cleanupAction = workspaceAction.extend({ continueCleanup: z.string().uuid().optional(), processes: z.array(cleanupProcess).optional() });
 export const action = z.discriminatedUnion("kind", [
   draft.extend({ kind: z.literal("save-backlog"), id: z.string().uuid().optional(), repos: z.array(backlogSelection).optional() }),
   z.object({ kind: z.literal("delete-backlog"), id: z.string().uuid() }),
@@ -61,11 +65,11 @@ export const action = z.discriminatedUnion("kind", [
   }).refine((value) => Boolean(value.provider) !== Boolean(value.profileId), "请选择 provider 或 Agent profile。"),
   workspaceAction.extend({ kind: z.literal("open") }),
   workspaceAction.extend({ kind: z.literal("retry") }),
-  workspaceAction.extend({
+  cleanupAction.extend({
     kind: z.literal("done"), strategy: z.enum(["squash", "rebase", "merge"]), clean: z.boolean(),
     push: z.boolean(), force: z.boolean(), repos: z.array(name).optional(), switches: z.array(branchSwitch).optional(),
   }),
-  workspaceAction.extend({
+  cleanupAction.extend({
     kind: z.literal("cancel"), clean: z.boolean(), changes: z.array(cancelChange).optional(),
   }),
   workspaceAction.extend({ kind: z.literal("delete"), changes: z.array(cancelChange).optional() }),
@@ -76,8 +80,9 @@ export const action = z.discriminatedUnion("kind", [
 ]);
 export const outcome = z.discriminatedUnion("state", [
   z.object({ state: z.literal("ok"), workspaceId: z.string().optional(), agentId: z.string().optional(), warnings: z.array(z.string()).optional() }),
-  z.object({ state: z.literal("error"), message: z.string() }),
+  z.object({ state: z.literal("error"), message: z.string(), cleanup: cleanupOperation.optional(), cleanupId: z.string().optional() }),
   z.object({ state: z.literal("switches"), switches: z.array(branchSwitch) }),
+  z.object({ state: z.literal("cleanup-processes"), processes: z.array(cleanupProcess) }),
   z.object({ state: z.literal("uncommitted"), changes: z.array(cancelChange) }),
   z.object({ state: z.literal("preview"), lines: z.array(z.string()) }),
   z.object({ state: z.literal("running"), operationId: z.string(), message: z.string().optional() }),

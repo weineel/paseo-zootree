@@ -82,6 +82,7 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
         </Row>)}
         {card.task.repos.length > 2 && <Label muted variant="small">+{card.task.repos.length - 2} 个仓库</Label>}
       </View>}
+    {card.kind === "task" && card.task.cleanup_pending && <Label danger variant="small">待继续清理</Label>}
     {failed && <Label danger variant="small">Paseo 步骤未完成，需要重试</Label>}
     {ui.touch ? <Row style={{ minHeight: tokens.control.touch, flexWrap: "nowrap" }}>{status}{actions}</Row> : <>{status}{actions}</>}
   </Pressable>;
