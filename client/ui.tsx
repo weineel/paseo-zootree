@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n.ts";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
@@ -13,11 +14,13 @@ export const browserWindow = () => (globalThis as { window?: Web }).window;
 type Tip = { label: string; x: number; y: number };
 const Ui = createContext({
   compact: false, platform: "web" as "ios" | "android" | "web", touch: false, hover: true,
-  scale: 1, reducedMotion: false, height: 800,
+  scale: 1, reducedMotion: false, height: 800, locale: "en", direction: "ltr" as "ltr" | "rtl",
   showHint: (_ref: RefObject<View | null>, _label: string) => {}, hideHint: () => {},
 });
 
 export function Surface({ theme, layout, children, fill = true }: Pick<PluginSurfaceProps, "theme" | "layout"> & { children: ReactNode; fill?: boolean }) {
+  const { locale, rtl } = useLocale();
+  const direction: "ltr" | "rtl" = rtl ? "rtl" : "ltr";
   const root = useRef<View>(null);
   const [tip, setTip] = useState<Tip | null>(null);
   const [input, setInput] = useState({ hover: layout.platform === "web", touch: layout.platform !== "web" });
@@ -38,6 +41,7 @@ export function Surface({ theme, layout, children, fill = true }: Pick<PluginSur
     return () => { alive = false; subscription.remove(); };
   }, []);
   const hideHint = useCallback(() => setTip(null), []);
+  useEffect(hideHint, [locale, hideHint]);
   const showHint = useCallback((anchor: RefObject<View | null>, label: string) => {
     root.current?.measureInWindow((rx, ry, width, screenHeight) => {
       anchor.current?.measureInWindow((x, y, w, h) => {
@@ -45,11 +49,12 @@ export function Surface({ theme, layout, children, fill = true }: Pick<PluginSur
       });
     });
   }, []);
-  const value = useMemo(() => ({ ...layout, ...input, touch: layout.compact || input.touch, scale: layout.platform === "web" ? 1 : 15 / 14, reducedMotion, height, showHint, hideHint }),
-    [layout.compact, layout.platform, input, reducedMotion, height, showHint, hideHint]);
+  const value = useMemo(() => ({ ...layout, ...input, touch: layout.compact || input.touch, scale: layout.platform === "web" ? 1 : 15 / 14, reducedMotion, height, showHint, hideHint, locale, direction }),
+    [layout.compact, layout.platform, input, reducedMotion, height, showHint, hideHint, locale, direction]);
   const p = palette(theme.colors);
   return <Theme.Provider value={theme}><Ui.Provider value={value}>
-    <View ref={root} style={{ flex: fill ? 1 : undefined, minHeight: 0, position: "relative" }}
+    <View ref={root} {...(layout.platform === "web" ? { dir: direction, lang: locale } : {})}
+      style={{ direction, flex: fill ? 1 : undefined, minHeight: 0, position: "relative" }}
       onStartShouldSetResponderCapture={() => { hideHint(); return false; }}>
       {children}
       {tip && <View pointerEvents="none" style={{ position: "absolute", left: tip.x, top: tip.y, zIndex: 1000, maxWidth: 234,
@@ -66,9 +71,13 @@ export function useUi() { return useContext(Ui); }
 export function useModalScope() {
   return { theme: useContext(Theme), ui: useUi(), cache: useQueryClient() };
 }
-export function ModalScope({ value, children }: { value: ReturnType<typeof useModalScope>; children: ReactNode }) {
+export function ModalScope({ value, children, fill = true }: { value: ReturnType<typeof useModalScope>; children: ReactNode; fill?: boolean }) {
+  const { direction, locale, platform } = value.ui;
   return <Theme.Provider value={value.theme}><Ui.Provider value={value.ui}>
-    <QueryClientProvider client={value.cache}>{children}</QueryClientProvider>
+    <QueryClientProvider client={value.cache}>
+      <View {...(platform === "web" ? { dir: direction, lang: locale } : {})}
+        style={{ direction, flex: fill ? 1 : undefined, minHeight: 0 }}>{children}</View>
+    </QueryClientProvider>
   </Ui.Provider></Theme.Provider>;
 }
 export function useModalDismiss(active: boolean, dismiss: () => void) {
@@ -88,6 +97,7 @@ export function FormModal({ title, open, onRequestClose, dismissOnBackdrop = tru
   title: string; open: boolean; onRequestClose: () => void; dismissOnBackdrop?: boolean;
   size?: "form" | "confirmation"; children: ReactNode;
 }) {
+  const { t } = useLocale();
   const c = useColors(), ui = useUi();
   const confirmation = size === "confirmation";
   useEffect(() => {
@@ -99,7 +109,8 @@ export function FormModal({ title, open, onRequestClose, dismissOnBackdrop = tru
   }, [open]);
   return <NativeModal visible={open} transparent animationType="none" accessibilityLabel={title} onRequestClose={onRequestClose}>
     <KeyboardAvoidingView enabled={ui.platform !== "web"} behavior={ui.platform === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
-      <View style={{ flex: 1, padding: confirmation ? tokens.confirmation.inset : ui.compact ? 0 : 20, alignItems: "center", justifyContent: "center" }}>
+      <View {...(ui.platform === "web" ? { dir: ui.direction, lang: ui.locale } : {})}
+        style={{ direction: ui.direction, flex: 1, padding: confirmation ? tokens.confirmation.inset : ui.compact ? 0 : 20, alignItems: "center", justifyContent: "center" }}>
         <Pressable testID="zootree-form-backdrop" tabIndex={-1} accessible={false} onPress={() => { if (dismissOnBackdrop) onRequestClose(); }}
           style={{ position: "absolute", inset: 0, backgroundColor: "rgba(0,0,0,.35)" }} />
         <SafeAreaView testID="zootree-form-panel" style={{ width: "100%",
@@ -108,7 +119,7 @@ export function FormModal({ title, open, onRequestClose, dismissOnBackdrop = tru
           maxHeight: confirmation ? ui.height * tokens.confirmation.maxHeightRatio : undefined,
           minHeight: 0, borderRadius: confirmation || !ui.compact ? tokens.radius.detail : 0, backgroundColor: c.surface0, overflow: "hidden" }}>
           <Row style={{ padding: 12, borderBottomWidth: .5, borderColor: c.border, flexWrap: "nowrap", justifyContent: "space-between" }}>
-            <Label bold variant="lg" lines={2}>{title}</Label><Button label="关闭" icon="X" iconOnly kind="plain" onPress={onRequestClose} />
+            <Label bold variant="lg" lines={2}>{title}</Label><Button label={t("common.close")} icon="X" iconOnly kind="plain" onPress={onRequestClose} />
           </Row>
           <View style={{ flex: confirmation ? undefined : 1, flexShrink: 1, minHeight: 0 }}>{children}</View>
         </SafeAreaView>
@@ -123,7 +134,7 @@ export function TypographyScale({ factor, children }: { factor: number; children
 }
 export function useColors() {
   const theme = useContext(Theme);
-  if (!theme) throw new Error("缺少 Zootree 界面主题。");
+  if (!theme) throw new Error("Missing Zootree surface theme.");
   return theme.colors;
 }
 export function usePalette() { return palette(useColors()); }
@@ -133,13 +144,14 @@ export function Label({ children, muted, danger, size, bold, mono, variant = "bo
   variant?: keyof typeof tokens.type; lines?: number; selectable?: boolean; style?: TextStyle;
 }) {
   const c = useColors();
-  const { scale, platform } = useUi();
+  const { scale, platform, locale, direction } = useUi();
   const [font, line] = tokens.type[variant];
-  return <Text numberOfLines={lines} selectable={selectable} style={{
+  return <Text accessibilityLanguage={locale} {...(platform === "web" && mono ? { dir: "auto" } : {})} numberOfLines={lines} selectable={selectable} style={{
     color: danger ? c.statusDanger : muted ? c.foregroundMuted : c.foreground,
     fontSize: Math.round((size ?? font) * scale), lineHeight: Math.round((size ? size + 6 : line) * scale),
     fontWeight: bold ? "600" : "400", flexShrink: 1,
-    ...(mono ? { fontFamily: platform === "ios" ? "Menlo" : platform === "android" ? "monospace" : "ui-monospace, SFMono-Regular, Menlo, monospace" } : {}),
+    ...(mono ? { fontFamily: platform === "ios" ? "Menlo" : platform === "android" ? "monospace" : "ui-monospace, SFMono-Regular, Menlo, monospace" }
+      : direction === "rtl" && platform === "ios" ? { writingDirection: "rtl" } : {}),
     ...style,
   }}>{children}</Text>;
 }
@@ -174,12 +186,12 @@ export function Button({ label, onPress, primary, disabled, selected, icon, icon
       borderColor: selected || kind === "outline" ? c.accent : danger ? c.statusDanger : c.border,
       backgroundColor: pressed ? primary ? c.accent : look.press : hovered && !disabled ? primary ? c.accent : look.hover : base,
       opacity: disabled ? .5 : pressed && primary ? .85 : 1,
-      flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, flexShrink: 0,
+      flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, flexShrink: 0, maxWidth: "100%",
       ...(ui.platform === "web" ? { cursor: disabled ? "default" : "pointer", outlineStyle: focused ? "solid" : "none", outlineColor: c.foregroundMuted, outlineWidth: 1, outlineOffset: 2 } : {}),
       ...style,
     } as ViewStyle)}>
     {icon && <Glyph name={icon} color={color} size={ui.touch ? tokens.control.iconTouch : small ? tokens.control.iconSmall : tokens.control.icon} />}
-    {!iconOnly && <Label bold variant="small" style={{ color, flexShrink: 0 }}>{label}</Label>}
+    {!iconOnly && <Label bold variant="small" style={{ color }}>{label}</Label>}
   </Pressable>;
 }
 
@@ -194,7 +206,8 @@ export function Field({ label, value, onChange, multiline, autoFocus, hint, erro
       autoCapitalize="none" autoCorrect={false} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
       style={{ color: c.foreground, backgroundColor: c.surface0, borderColor: error ? c.statusDanger : focus ? c.accent : c.border,
         borderWidth: 1, borderRadius: tokens.radius.field, fontSize: Math.round(tokens.type.body[0] * ui.scale), lineHeight: Math.round(tokens.type.body[1] * ui.scale),
-        paddingHorizontal: tokens.space.md, paddingVertical: 10, minHeight: multiline ? 112 : tokens.control.field, textAlignVertical: "top" }} />
+        paddingHorizontal: tokens.space.md, paddingVertical: 10, minHeight: multiline ? 112 : tokens.control.field,
+        textAlign: ui.direction === "rtl" ? "right" : undefined, textAlignVertical: "top" }} />
     {(error || hint) && <Label variant="small" muted={!error} danger={!!error}>{error ?? hint}</Label>}
   </View>;
 }

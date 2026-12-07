@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n.ts";
 import { useRef, useState } from "react";
 import { Pressable, View, type ViewStyle } from "react-native";
 import { canOpen, lanes, primaryAction, type Card } from "./layout-model.ts";
@@ -10,6 +11,7 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
   onSelect: () => void; onAction: (kind: CardAction) => void; onMenu: (point?: { x: number; y: number }) => void;
   onFocus: () => void; register: (value: View | null) => void;
 }) {
+  const { t } = useLocale();
   const ui = useUi(), c = useColors(), look = usePalette();
   const [hover, setHover] = useState(false), [focusVisible, setFocusVisible] = useState(false);
   const lastClick = useRef(0);
@@ -19,7 +21,7 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
   const failed = card.kind === "task" && !!card.task.followUp;
   const backgroundColor = highlighted ? look.highlight : current ? look.selected : failed ? look.failed : look.card;
   const showActions = ui.touch || hover || focusVisible || keyboardFocus;
-  const status = busy && <Label variant="small" muted>处理中…</Label>;
+  const status = busy && <Label variant="small" muted>{t("log.working")}</Label>;
   const actions = <View testID="zootree-card-actions" style={{
     display: showActions ? "flex" : "none", flexDirection: "row", gap: 4, alignItems: "center",
     ...(ui.touch ? { marginStart: "auto" } : {
@@ -27,9 +29,9 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
       backgroundColor, borderRadius: tokens.radius.control,
     }),
   }}>
-    <Button label="更多操作" icon="Ellipsis" iconOnly kind="plain" small disabled={busy}
+    <Button label={t("action.more")} icon="Ellipsis" iconOnly kind="plain" small disabled={busy}
       onPress={(event) => { event?.stopPropagation(); onMenu(event ? { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY } : undefined); }} />
-    <Button label={primary.label} icon={primary.icon} small kind="outline" disabled={busy || (primary.kind === "open" && card.kind === "task" && !canOpen(card.task))}
+    <Button label={t(primary.labelKey)} icon={primary.icon} small kind="outline" disabled={busy || (primary.kind === "open" && card.kind === "task" && !canOpen(card.task))}
       onPress={(event) => { event?.stopPropagation(); onAction(primary.kind); }} />
   </View>;
   const activate = () => {
@@ -47,7 +49,7 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
   } : {};
   return <Pressable {...web} {...(ui.platform === "web" ? { role: "group" as const } : { accessibilityRole: "button" as const })}
     tabIndex={0} ref={register} testID={card.kind === "task" ? `zootree-task-${card.task.name}` : `zootree-backlog-${card.draft.id}`}
-    accessibilityLabel={`查看 ${data.title} 的详情`} accessibilityState={{ selected: current }} aria-current={current ? true : undefined}
+    accessibilityLabel={t("detail.openNamed", { task: data.title })} accessibilityState={{ selected: current }} aria-current={current ? true : undefined}
     onPress={activate} onLongPress={(event) => onMenu({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY })}
     delayLongPress={tokens.motion.longPress}
     onFocus={(event) => {
@@ -78,12 +80,12 @@ export function TaskCard({ card, current, highlighted, keyboardFocus, busy, onSe
     {card.kind === "backlog" ? card.draft.description && <Label muted variant="read" lines={2}>{card.draft.description}</Label>
       : <View style={{ gap: 4 }}>
         {card.task.repos.slice(0, 2).map((repo) => <Row key={repo.name} style={{ gap: 5, flexWrap: "nowrap" }}>
-          <Glyph name="GitBranch" muted size={12} /><Label mono variant="small" muted lines={1}>{repo.name} → {repo.target_branch ?? "默认分支"}</Label>
+          <Glyph name="GitBranch" muted size={12} /><Label mono variant="small" muted lines={1}>{repo.name} → {repo.target_branch ?? t("repo.defaultBranch")}</Label>
         </Row>)}
-        {card.task.repos.length > 2 && <Label muted variant="small">+{card.task.repos.length - 2} 个仓库</Label>}
+        {card.task.repos.length > 2 && <Label muted variant="small">{t("repo.extraCount", { count: card.task.repos.length - 2 })}</Label>}
       </View>}
-    {card.kind === "task" && card.task.cleanup_pending && <Label danger variant="small">待继续清理</Label>}
-    {failed && <Label danger variant="small">Paseo 步骤未完成，需要重试</Label>}
+    {card.kind === "task" && card.task.cleanup_pending && <Label danger variant="small">{t("cleanup.pending")}</Label>}
+    {failed && <Label danger variant="small">{t("action.retryHint")}</Label>}
     {ui.touch ? <Row style={{ minHeight: tokens.control.touch, flexWrap: "nowrap" }}>{status}{actions}</Row> : <>{status}{actions}</>}
   </Pressable>;
 }

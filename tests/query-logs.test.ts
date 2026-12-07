@@ -1,11 +1,14 @@
+import { messageText } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { msg } from "../shared/messages.ts";
 import { boardQueryRpc, type Workspace } from "../shared/rpc.ts";
 import { BoardService } from "../server/board.ts";
+import { BoardLogs } from "../server/logs.ts";
 import { State } from "../server/state.ts";
 import { exec, Zootree, type Operation } from "../server/zootree.ts";
 
@@ -45,6 +48,45 @@ test("host logs survive service restarts and viewing clears only that client's e
   const mobile = await restarted.query(request("mobile"));
   assert.equal(mobile.unreadExceptions, 1);
   assert.deepEqual(mobile.logs.map(log => log.title), ["操作完成", "读取失败"]);
+});
+
+test("upgrading an active diagnosis preserves historical text and the read watermark", async (t) => {
+  const f = await fixture(t);
+  const legacy = { source: "fixture-connection", key: "current", severity: "warning", active: true } as const;
+  f.board.reportLog({ ...legacy, title: "Zootree 连接异常", message: "socket closed" });
+  const old = (await f.board.query(request())).logs[0];
+  f.board.readLogs("desktop", old.sequence);
+  const restarted = new BoardService(f.zootree, new State(f.path));
+  const title = { key: "connection.failed" };
+  for (let count = 0; count < 2; count++) restarted.reportLog({ ...legacy, title, message: "socket closed" });
+  const upgraded = await restarted.query(request());
+  assert.deepEqual(upgraded.logs, [old]);
+  assert.equal(upgraded.unreadExceptions, 0);
+  restarted.reportLog({ ...legacy, title, message: "connection refused" });
+  const changed = await restarted.query(request());
+  assert.deepEqual(changed.logs.map(({ title, message }) => ({ title, message })), [
+    { title, message: "connection refused" }, { title: old.title, message: old.message },
+  ]);
+  assert.equal(changed.unreadExceptions, 1);
+});
+
+test("the first structured installation report distinguishes an unchanged diagnosis from a new failure", async (t) => {
+  const f = await fixture(t);
+  const report = { source: "zootree.installation", key: "current", severity: "error", active: true } as const;
+  const oldHelp = "请在 Paseo daemon 主机安装 Zootree 0.2.3，并将 zootree 加入 daemon 的 PATH，或设置 PASEO_ZOOTREE_BIN 为可执行文件绝对路径后重启 daemon。https://github.com/weineel/zootree/releases/tag/v0.2.3";
+  const oldText = `Zootree 0.2.2 不兼容，要求 0.2 系列且至少为 0.2.3。 ${oldHelp}`;
+  const title = msg("connection.setupFailed");
+  const missing = msg("error.zootreeNotFound", undefined, [msg("connection.installHelp")]);
+  const incompatible = msg("error.zootreeVersion", { version: "0.2.2", minimum: "0.2.3" }, [msg("connection.installHelp")]);
+  for (const [index, firstReport] of [missing, incompatible].entries()) {
+    const logs = new BoardLogs(new State(`${f.path}-${index}`));
+    logs.report({ ...report, title: "Zootree 安装或配置异常", message: oldText });
+    logs.read("desktop", logs.view("desktop").logSequence);
+    logs.report({ ...report, title, message: firstReport });
+    const updated = logs.view("desktop");
+    assert.deepEqual(updated.logs.map((log) => log.message), index === 0 ? [missing, oldText] : [oldText]);
+    assert.equal(updated.unreadExceptions, index === 0 ? 1 : 0);
+  }
 });
 
 test("a continuous diagnosis is logged once, and a recurrence after recovery becomes unread again", async (t) => {
@@ -104,7 +146,7 @@ test("an operation updates one retained log from running to error without creati
   assert.equal(failed.logs.length, 1);
   assert.equal(failed.logs[0].id, running.logs[0].id);
   assert.equal(failed.logs[0].severity, "error");
-  assert.match(failed.logs[0].message, /创建失败/);
+  assert.match(messageText(failed.logs[0].message), /创建失败/);
   assert.ok(failed.logs[0].sequence > running.logSequence);
   assert.equal(failed.unreadExceptions, 1);
   f.board.dismiss(id);
@@ -148,7 +190,7 @@ test("an older daemon preserves complete browsing and reports one explicit upgra
   assert.equal(first.backlog.length, 2);
   assert.deepEqual(first.pages.backlog, { total: 2, hasMore: false });
   assert.equal(first.unreadExceptions, 1);
-  assert.match(first.logs[0].message, /升级/);
+  assert.match(messageText(first.logs[0].message), /升级/);
   const again = await f.board.query(input);
   assert.equal(again.logs.length, 1);
   assert.equal(again.logSequence, first.logSequence);
@@ -167,7 +209,7 @@ test("a failed filtered query exposes an error instead of substituting unfiltere
   const unavailable = await f.board.query(input);
   assert.equal(unavailable.querySupported, true);
   assert.equal(unavailable.workspaces.length, 0);
-  assert.match(unavailable.diagnostics.error ?? "", /查询暂时不可用/);
+  assert.match(messageText(unavailable.diagnostics.error ?? ""), /查询暂时不可用/);
   assert.equal(unavailable.unreadExceptions, 1);
   f.board.readLogs("desktop", unavailable.logSequence);
   failed = false;
@@ -247,7 +289,7 @@ test("diagnostic failures keep saved Backlog usable and recurring failures becom
   const disconnected = await f.board.query(request());
   assert.equal(disconnected.querySupported, null);
   assert.equal(disconnected.backlog.length, 1);
-  assert.match(disconnected.logs[0].message, /连接中断/);
+  assert.match(messageText(disconnected.logs[0].message), /连接中断/);
   connectionFailed = false;
   const healthy = await f.board.query(request());
   assert.equal(healthy.querySupported, true);

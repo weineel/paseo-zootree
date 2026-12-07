@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n.ts";
 import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { BackHandler, Pressable, View, type ScrollView as NativeScrollView } from "react-native";
@@ -12,12 +13,13 @@ const needsConfirmation = (job: BoardOperation) => isOperationConfirmation(job.r
 export function OperationRecordsButton({ unread, elementRef, onPress }: {
   unread: number; elementRef: RefObject<View | null>; onPress: () => void;
 }) {
+  const { t, locale } = useLocale();
   const c = useColors();
   return <View style={{ position: "relative" }}>
-    <Button testID="zootree-operations-trigger" elementRef={elementRef} label="操作日志" icon="History" iconOnly danger={unread > 0} kind="plain" onPress={onPress} />
-    {unread > 0 && <View pointerEvents="none" testID="zootree-operations-count" accessible accessibilityLabel={`${unread} 条未查看异常`}
+    <Button testID="zootree-operations-trigger" elementRef={elementRef} label={t("log.title")} icon="History" iconOnly danger={unread > 0} kind="plain" onPress={onPress} />
+    {unread > 0 && <View pointerEvents="none" testID="zootree-operations-count" accessible accessibilityLabel={t("log.unread", { count: unread })}
       style={{ position: "absolute", top: -3, right: -4, minWidth: 16, paddingHorizontal: 3, borderRadius: 8, alignItems: "center", backgroundColor: c.statusDanger }}>
-      <Label size={10} bold style={{ color: c.accentForeground }}>{unread > 99 ? "99+" : unread}</Label>
+      <Label size={10} bold style={{ color: c.accentForeground }}>{unread > 99 ? "99+" : unread.toLocaleString(locale)}</Label>
     </View>}
   </View>;
 }
@@ -27,6 +29,7 @@ export function OperationRecords({ operations, logs, busy, anchor, screen, scree
   screenWidth: number;
   onClose: () => void; onResult: (job: BoardOperation) => void; onStop: (id: string) => void;
 }) {
+  const { t, locale, render } = useLocale();
   const ui = useUi(), c = useColors(), look = usePalette(), scope = useModalScope();
   const root = useRef<View>(null), closeButton = useRef<View>(null), list = useRef<NativeScrollView>(null), restored = useRef(false);
   const viewportReady = useRef(false), contentReady = useRef(false);
@@ -66,12 +69,12 @@ export function OperationRecords({ operations, logs, busy, anchor, screen, scree
   const jobs = new Map(operations.map((job) => [job.id, job]));
   const active = (entry: BoardLog) => { const job = entry.operationRecordId ? jobs.get(entry.operationRecordId) : undefined; return !!job && (!job.result || needsConfirmation(job)); };
   const prioritized = [...logs.filter(active), ...logs.filter((entry) => !active(entry))];
-  const content = <View ref={root} testID="zootree-operations" role={ui.compact ? undefined : "dialog"} accessibilityLabel="操作日志"
+  const content = <View ref={root} testID="zootree-operations" role={ui.compact ? undefined : "dialog"} accessibilityLabel={t("log.title")}
     accessibilityViewIsModal aria-modal={ui.compact ? undefined : true} style={{ flex: 1, minHeight: 0 }}>
     <Row style={{ padding: 12, borderBottomWidth: .5, borderColor: c.border, justifyContent: "space-between", flexWrap: "nowrap" }}>
-      {ui.compact ? <Label muted variant="small">共 {logs.length} 条记录</Label>
-        : <Label bold>操作日志 <Label muted variant="small">{logs.length}</Label></Label>}
-      {!ui.compact && <Button elementRef={closeButton} label="关闭操作日志" icon="X" iconOnly kind="plain" onPress={onClose} />}
+      {ui.compact ? <Label muted variant="small">{t("log.total", { count: logs.length })}</Label>
+        : <Label bold>{t("log.title")}<Label muted variant="small">{logs.length.toLocaleString(locale)}</Label></Label>}
+      {!ui.compact && <Button elementRef={closeButton} label={t("log.close")} icon="X" iconOnly kind="plain" onPress={onClose} />}
     </Row>
     <ScrollView ref={list} testID="zootree-operations-list" style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 12, gap: 8 }}
       onLayout={(event) => { if (lifecycle.active) { viewportReady.current = event.nativeEvent.layout.height > 0; restoreScroll(); } }}
@@ -82,12 +85,12 @@ export function OperationRecords({ operations, logs, busy, anchor, screen, scree
         if (restored.current) scroll.current = event.nativeEvent.contentOffset.y;
         ui.hideHint();
       }} scrollEventThrottle={16}>
-      {!prioritized.length && <View style={{ padding: 24, alignItems: "center" }}><Label muted>暂无操作日志</Label></View>}
+      {!prioritized.length && <View style={{ padding: 24, alignItems: "center" }}><Label muted>{t("log.empty")}</Label></View>}
       {prioritized.map((entry) => {
         const job = entry.operationRecordId ? jobs.get(entry.operationRecordId) : undefined;
         const confirmation = job && needsConfirmation(job), failed = entry.severity === "error", warning = entry.severity === "warning";
         const color = failed ? c.statusDanger : warning ? c.statusWarning : c.foregroundMuted;
-        const status = job ? !job.result ? "处理中" : confirmation ? "需要确认" : job.result.state === "error" ? "未完成" : "已结束" : warning ? "警告" : failed ? "错误" : "";
+        const status = job ? !job.result ? t("log.running") : confirmation ? t("log.confirmation") : job.result.state === "error" ? t("log.failed") : t("log.ended") : warning ? t("log.warning") : failed ? t("log.error") : "";
         return <View key={entry.id} testID={job ? `zootree-operation-${job.id}` : `zootree-log-${entry.id}`}
           {...(ui.platform === "web" ? { dataSet: { severity: entry.severity } } : {})}
           style={{ gap: 8, padding: 12, borderWidth: .5, borderColor: failed ? look.failedBorder : warning ? c.statusWarning : c.border,
@@ -95,22 +98,22 @@ export function OperationRecords({ operations, logs, busy, anchor, screen, scree
           <Row style={{ flexWrap: "nowrap", alignItems: "flex-start" }}>
             <Glyph name={job && !job.result ? "Loader" : warning || failed || confirmation ? "CircleAlert" : "CircleCheck"} color={color} />
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Label bold lines={2} style={{ color: failed || warning ? color : c.foreground }}>{entry.title}</Label>
-              {job && <Label muted mono variant="small" lines={2}>{"name" in job.input ? job.input.name : "title" in job.input ? job.input.title : "Backlog"}</Label>}
-              {!!entry.message && <Label variant="small" selectable style={{ color: failed || warning ? color : c.foregroundMuted }}>{entry.message}</Label>}
-              <Label muted variant="small">{new Date(entry.createdAt).toLocaleString()}</Label>
+              <Label bold lines={2} style={{ color: failed || warning ? color : c.foreground }}>{render(entry.title)}</Label>
+              {job && typeof entry.title === "string" && <Label muted mono variant="small" lines={2}>{"name" in job.input ? job.input.name : "title" in job.input ? job.input.title : "Backlog"}</Label>}
+              {!!entry.message && <Label variant="small" selectable style={{ color: failed || warning ? color : c.foregroundMuted }}>{render(entry.message)}</Label>}
+              <Label muted variant="small">{new Date(entry.createdAt).toLocaleString(locale)}</Label>
             </View>
             {!!status && <Label variant="small" style={{ color }}>{status}</Label>}
           </Row>
           {job && <Row style={{ justifyContent: "flex-end" }}>
-            {!job.result && job.operationId && <Button label="请求停止" icon="Square" danger small disabled={busy} onPress={() => onStop(job.id)} />}
-            <Button label={!job.result ? "查看进度" : confirmation ? "查看确认" : "查看结果"} small onPress={() => onResult(job)} />
+            {!job.result && job.operationId && <Button label={t("operation.requestStop")} icon="Square" danger small disabled={busy} onPress={() => onStop(job.id)} />}
+            <Button label={!job.result ? t("log.viewProgress") : confirmation ? t("log.viewConfirmation") : t("log.viewResult")} small onPress={() => onResult(job)} />
           </Row>}
         </View>;
       })}
     </ScrollView>
   </View>;
-  if (ui.compact) return <Modal title="操作日志" open onOpenChange={(open) => { if (!open) onClose(); }}>
+  if (ui.compact) return <Modal title={t("log.title")} open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Modal.Content scrollable={false} style={{ flex: 1 }} contentContainerStyle={{ flex: 1, minHeight: 0, padding: 0, gap: 0 }}>
       <ModalScope value={scope}>{content}</ModalScope>
     </Modal.Content>

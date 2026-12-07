@@ -1,10 +1,11 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useEffect, useState } from "react";
+import type { Message } from "../shared/messages.ts";
 import { boardClientId } from "./board-query-state.ts";
 import { reportLogRpc, type BoardLog } from "../shared/rpc.ts";
 
-type Report = { source: string; key: string; severity: BoardLog["severity"]; title: string; message: string; active?: boolean; readByClientId?: string };
+type Report = { source: string; key: string; severity: BoardLog["severity"]; title: Message; message: Message; active?: boolean; readByClientId?: string };
 type Fallback = Record<string, { log: BoardLog; unread: boolean }>;
 type PendingReport = { id: string; input: Report; createdAt: string; viewed: boolean };
 type Store = { fallback: Fallback; queue: PendingReport[]; latest: Map<string, string>; listeners: Set<() => void>; flushing?: Promise<void> };
@@ -80,12 +81,13 @@ export function useBoardLogReporter(hostId: string) {
 
 type RequestStatus = "idle" | "pending" | "error" | "success";
 /** Pending reads preserve the previous diagnostic; only completed successful reads recover it. */
-export function useLogMessage(hostId: string | null, source: string, key: string, title: string,
-  message: string | null | undefined, status: RequestStatus, severity: BoardLog["severity"] = "error", persistent = true) {
+export function useLogMessage(hostId: string | null, source: string, key: string, title: Message,
+  message: Message | null | undefined, status: RequestStatus, severity: BoardLog["severity"] = "error", persistent = true) {
   const { publish } = useBoardLogReporter(hostId ?? "unscoped");
+  const signature = JSON.stringify([title, message]);
   useEffect(() => {
     if (!hostId || status === "pending" || status === "idle") return;
     if (message) void publish({ source, key, severity, title, message, ...(persistent ? { active: true } : {}) });
     else if (persistent && status === "success") void publish({ source, key, severity, title, message: "", active: false });
-  }, [publish, hostId, source, key, title, message, status, severity, persistent]);
+  }, [publish, hostId, source, key, signature, status, severity, persistent]);
 }

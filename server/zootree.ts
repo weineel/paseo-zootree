@@ -1,3 +1,4 @@
+import { msg, MessageError, errorMessage, withDetails, type Message } from "../shared/messages.ts";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
@@ -10,7 +11,7 @@ import { branchSwitch, cancelChange, cleanupOperation, cleanupProcess, detail, r
 
 export const exec = promisify(execFile);
 const minimum = "0.2.3";
-const installHelp = "请在 Paseo daemon 主机安装 Zootree 0.2.3，并将 zootree 加入 daemon 的 PATH，或设置 PASEO_ZOOTREE_BIN 为可执行文件绝对路径后重启 daemon。https://github.com/weineel/zootree/releases/tag/v0.2.3";
+const installHelp = msg("connection.installHelp");
 const operationError = z.object({
   code: z.string(), message: z.string(), switches: z.array(branchSwitch).optional(),
   cleanup_operation: cleanupOperation.optional(), cleanup_id: z.string().optional(), processes: z.array(cleanupProcess).optional(),
@@ -31,25 +32,19 @@ const workspacePage = z.object({
 });
 export type WorkspacePage = z.infer<typeof workspacePage>;
 const forwardedEnv = ["PATH", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "ZELLIJ", "ZELLIJ_SESSION_NAME", "HERDR_ENV", "HERDR_SOCKET_PATH"];
-export class OperationPending extends Error {
-  constructor(readonly id: string, detail: string) { super(detail); }
+export class OperationPending extends MessageError {
+  constructor(readonly id: string, detail: Message) { super(detail); }
 }
 
-export function message(error: unknown): string {
-  if (typeof error === "object" && error !== null && "stderr" in error
-      && typeof error.stderr === "string" && error.stderr.trim()) return error.stderr.trim();
-  return error instanceof Error ? error.message : String(error);
-}
-
-export class ZootreeError extends Error {
-  constructor(readonly detail: z.infer<typeof operationError>, readonly operation?: Operation) {
-    super(detail.message);
+export class ZootreeError extends MessageError {
+  constructor(readonly detail: z.infer<typeof operationError>, readonly operation?: Operation, text: Message = detail.message) {
+    super(text);
   }
 }
 
 async function findBinary(): Promise<string> {
   const override = process.env.PASEO_ZOOTREE_BIN?.trim();
-  if (override && !isAbsolute(override)) throw new Error("PASEO_ZOOTREE_BIN 必须是绝对路径。");
+  if (override && !isAbsolute(override)) throw new MessageError(msg("error.zootreePath"));
   const executable = process.platform === "win32" ? "zootree.exe" : "zootree";
   const candidates = override ? [override] : (process.env.PATH ?? "").split(delimiter)
     .filter(isAbsolute).map((directory) => join(directory, executable));
@@ -58,10 +53,10 @@ async function findBinary(): Promise<string> {
       await access(candidate, constants.X_OK);
       if ((await stat(candidate)).isFile()) return candidate;
     } catch (error) {
-      if (override) throw new Error(`无法执行指定的 Zootree ${override}（${message(error)}）。`);
+      if (override) throw new MessageError(msg("error.zootreeExecutable", { path: override }, [errorMessage(error)]));
     }
   }
-  throw new Error("Paseo daemon 的 PATH 中找不到 zootree。");
+  throw new MessageError(msg("error.zootreeNotFound"));
 }
 
 export class Zootree {
@@ -84,11 +79,11 @@ export class Zootree {
       const { stdout } = await exec(result.path, ["--version"], { timeout: 8000 });
       const match = /^zootree (0\.2\.(\d+))\s*$/.exec(stdout);
       result.version = /^zootree (\S+)/.exec(stdout)?.[1] ?? stdout.trim();
-      if (!match || Number(match[2]) < 3) throw new Error(`Zootree ${result.version} 不兼容，要求 0.2 系列且至少为 ${minimum}。`);
+      if (!match || Number(match[2]) < 3) throw new MessageError(msg("error.zootreeVersion", { version: result.version, minimum: minimum }));
       result.config = (await exec(result.path, ["config", "path"], { timeout: 8000 })).stdout.trim();
-      if (!isAbsolute(result.config)) throw new Error("Zootree 未返回绝对配置路径。");
+      if (!isAbsolute(result.config)) throw new MessageError(msg("error.zootreeConfigPath"));
     } catch (error) {
-      result.error = `${message(error)} ${installHelp}`;
+      result.error = withDetails(errorMessage(error), [installHelp]);
     }
     return result;
   }
@@ -134,7 +129,7 @@ export class Zootree {
       current = operation.parse(await this.send(endpoint, path, { ...body, env }, method));
     } catch (error) {
       if (error instanceof ZootreeError) throw error;
-      throw new Error(`无法确认 Zootree 是否收到操作。请刷新看板并核对状态再操作。 ${message(error)}`);
+      throw new MessageError(msg("error.zootreeDispatchUnknown", undefined, [errorMessage(error)]));
     }
     accepted?.(current.id, current.workspace);
     return this.wait(current.id, current, endpoint);
@@ -149,21 +144,21 @@ export class Zootree {
     let endpoint = initialEndpoint;
     const deadline = Date.now() + 120_000;
     while (!current || current.status === "running") {
-      if (Date.now() >= deadline) throw new OperationPending(id, `Zootree 操作 ${id} 仍在运行。`);
+      if (Date.now() >= deadline) throw new OperationPending(id, msg("error.zootreeOperationRunning", { operation: id }));
       if (current) await delay(400);
       try {
         endpoint ??= await this.connect();
         current = operation.parse(await this.send(endpoint, `/operations/${encodeURIComponent(id)}`));
       } catch (error) {
         if (error instanceof ZootreeError && error.detail.code === "not_found") throw error;
-        throw new OperationPending(id, `暂时无法查询 Zootree 操作 ${id}。 ${message(error)}`);
+        throw new OperationPending(id, msg("error.zootreeStatusUnknown", { operation: id }, [errorMessage(error)]));
       }
     }
     if (current.error) throw new ZootreeError(current.error, current);
     if (current.status !== "succeeded") {
-      throw new ZootreeError({ code: "operation_canceled", message: [
-        `Zootree 操作 ${current.id} 已停止。`, current.canceled?.detail, ...(current.canceled?.notes ?? []),
-      ].filter(Boolean).join("\n") }, current);
+      const details = current.canceled ? [current.canceled.detail, ...current.canceled.notes].filter(Boolean) : [];
+      throw new ZootreeError({ code: "operation_canceled", message: details.join("\n") }, current,
+        msg("error.zootreeOperationStopped", { operation: current.id }, details));
     }
     return current;
   }
@@ -179,7 +174,8 @@ export class Zootree {
 
   private async ensureDaemon(): Promise<Connection> {
     const diagnostic = await this.diagnose();
-    if (diagnostic.error || !diagnostic.path || !diagnostic.config) throw new Error(diagnostic.error ?? installHelp);
+    if (diagnostic.error || !diagnostic.path || !diagnostic.config) throw new MessageError(diagnostic.error ?? installHelp);
+    const { path, version } = diagnostic;
     const discoveryPath = join(dirname(diagnostic.config), "daemon", "v0.2.json");
     const readEndpoint = async () => discovery.parse(JSON.parse(await readFile(discoveryPath, "utf8")));
     const probe = async () => {
@@ -191,7 +187,7 @@ export class Zootree {
       if (info.version !== diagnostic.version || info.protocol_version < 1
           || info.min_compatible_protocol_version > 1
           || !["read_api", "operations", "branch_switch_confirmation"].every((key) => info.capabilities.includes(key))) {
-        throw new Error(`Zootree daemon ${info.version} 与 ${diagnostic.path}（${diagnostic.version}）不兼容。请执行 zootree daemon stop 后重试。`);
+        throw new MessageError(msg("error.zootreeDaemonVersion", { daemon: info.version, path, version: version ?? "", command: "zootree daemon stop" }));
       }
       return { ...endpoint, capabilities: info.capabilities, startedAt: info.started_at };
     };
@@ -206,7 +202,7 @@ export class Zootree {
     } catch (error) {
       // The CLI or another consumer can win the startup race.
       try { return await probe(); } catch {
-        throw new Error(`无法启动 Zootree daemon（${discoveryPath}）。 ${message(error)}`);
+        throw new MessageError(msg("error.zootreeDaemonStart", { path: discoveryPath }, [errorMessage(error)]));
       }
     }
     return probe();
@@ -231,7 +227,7 @@ export class Zootree {
         res.on("error", reject);
         res.on("data", (chunk: string) => {
           raw += chunk;
-          if (raw.length > 16 * 1024 * 1024) req.destroy(new Error("Zootree 响应超过 16 MiB。"));
+          if (raw.length > 16 * 1024 * 1024) req.destroy(new MessageError(msg("error.zootreeResponseLarge")));
         });
         res.on("end", () => {
           try {
@@ -242,7 +238,7 @@ export class Zootree {
         });
       });
       req.on("error", reject);
-      req.setTimeout(8000, () => req.destroy(new Error(`Zootree 请求超时 ${path}`)));
+      req.setTimeout(8000, () => req.destroy(new MessageError(msg("error.zootreeTimeout", { path: path }))));
       req.end(payload);
     });
   }

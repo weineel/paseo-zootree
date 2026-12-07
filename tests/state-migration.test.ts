@@ -1,3 +1,4 @@
+import { errorMatches } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,7 +45,7 @@ test("旧看板完整迁移到新路径后删除旧文件", (t) => {
 test("旧看板格式损坏时明确报错并保留旧文件", (t) => {
   const paths = profile(t);
   save(paths.old, "not json");
-  assert.throws(() => new State().read(), /无法读取或迁移看板数据/);
+  assert.throws(() => new State().read(), errorMatches(/无法读取或迁移看板数据/));
   assert.equal(readFileSync(paths.old, "utf8"), "not json");
   assert.equal(existsSync(paths.current), false);
 });
@@ -55,7 +56,7 @@ test("迁移写入失败时明确报错并保留旧文件", (t) => {
   const directory = join(paths.current, "..");
   // The descriptor filesystem cannot create arbitrary files, including as root.
   symlinkSync("/dev/fd", directory);
-  assert.throws(() => new State().read(), /无法读取或迁移看板数据/);
+  assert.throws(() => new State().read(), errorMatches(/无法读取或迁移看板数据/));
   assert.equal(readFileSync(paths.old, "utf8"), previousBoard);
   assert.equal(existsSync(paths.current), false);
 });

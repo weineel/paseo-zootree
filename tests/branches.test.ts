@@ -1,3 +1,4 @@
+import { messageText } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,7 +51,7 @@ test("repository branch choices report the current branch and distinguish detach
     const start = { kind: "start", name: task.name, createdAt: task.created_at, provider: "codex" } as const;
     const rejected = await board.act(start, paseo);
     assert.equal(rejected.state, "error");
-    if (rejected.state === "error") assert.match(rejected.message, /app.*feature\/a.*恢复/);
+    if (rejected.state === "error") assert.match(messageText(rejected.message), /app.*feature\/a.*恢复/);
     assert.equal((await board.zootree.info(task.name)).status, "pending");
     await git("branch", "feature/a", "main");
     assert.equal((await board.act(start, paseo)).state, "ok");

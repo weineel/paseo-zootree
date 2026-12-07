@@ -1,3 +1,4 @@
+import { messageText } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -92,7 +93,7 @@ test("failed project removal survives restart and retries only the Paseo step", 
   f.controls.fail = true;
   const result = await f.board.act(f.retry, f.paseo);
   assert.equal(result.state, "error");
-  if (result.state === "error") assert.match(result.message, /Paseo 关联清理失败/);
+  if (result.state === "error") assert.match(messageText(result.message), /Paseo 关联清理失败/);
   const task = (await f.board.snapshot()).workspaces[0];
   assert.equal(task.status, "done");
   assert.equal(task.followUp, "archive");
@@ -109,7 +110,7 @@ test("a moved workspace or reused task name never authorizes removing another as
   f.controls.workspaceDirectory = join(f.root, "another-task");
   const skipped = await f.board.act(f.retry, f.paseo);
   assert.equal(skipped.state, "ok");
-  if (skipped.state === "ok") assert.match(skipped.warnings?.[0] ?? "", /关联其他目录/);
+  if (skipped.state === "ok") assert.match(messageText(skipped.warnings?.[0] ?? ""), /关联其他目录/);
   assert.deepEqual(f.controls.removed, []);
   assert.equal(f.controls.archiveCount, 0);
   const other = await fixture(t);
@@ -174,7 +175,7 @@ test("removing only a directory alias must not remove a project whose real direc
   f.task.status = "done";
   const result = await f.board.act(f.retry, f.paseo);
   assert.equal(result.state, "error");
-  if (result.state === "error") assert.match(result.message, /实际目录仍存在/);
+  if (result.state === "error") assert.match(messageText(result.message), /实际目录仍存在/);
   assert.deepEqual(f.controls.removed, []);
 });
 
@@ -220,6 +221,6 @@ test("a recorded old cancellation resumes in Zootree and reports the backup befo
   assert.equal((await f.board.query(request)).operations[0].canContinueCleanup, false);
   f.task.status = "in_progress";
   const result = await f.board.act({ ...input, continueCleanup: id }, f.paseo);
-  assert.deepEqual(result, { state: "ok", warnings: [`备份路径：${f.root}/saved/app`] });
+  assert.deepEqual(result, { state: "ok", warnings: [{ key: "cleanup.backupPath", values: { path: `${f.root}/saved/app` } }] });
   assert.deepEqual(f.controls.removed, ["project-1"]);
 });

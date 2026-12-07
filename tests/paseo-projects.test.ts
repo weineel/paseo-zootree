@@ -1,3 +1,4 @@
+import { errorMatches } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,9 +20,9 @@ function environment(t: TestContext, values: Record<string, string | undefined>)
 
 test("project removal requires an explicit absolute daemon home", async (t) => {
   environment(t, { PASEO_HOME: undefined });
-  await assert.rejects(removePaseoProject("project-1"), /绝对 PASEO_HOME/);
+  await assert.rejects(removePaseoProject("project-1"), errorMatches(/绝对 PASEO_HOME/));
   process.env.PASEO_HOME = "relative-home";
-  await assert.rejects(removePaseoProject("project-1"), /绝对 PASEO_HOME/);
+  await assert.rejects(removePaseoProject("project-1"), errorMatches(/绝对 PASEO_HOME/));
 });
 
 test("CLI bridge binds the host home, strips competing credentials and verifies the response", { skip: process.platform === "win32" }, async (t) => {
@@ -44,7 +45,7 @@ else {
     args: ["project", "delete", "--home", root, "--json", "--", "project-1"], home: root,
   });
   process.env.FIXTURE_WRONG_RESPONSE = "1";
-  await assert.rejects(removePaseoProject("project-1"), /Paseo 项目移除失败/);
+  await assert.rejects(removePaseoProject("project-1"), errorMatches(/Paseo 项目操作失败/));
 });
 
 const cli = process.env.PASEO_TEST_CLI;

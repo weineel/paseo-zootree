@@ -1,9 +1,10 @@
+import { msg, MessageError, errorMessage } from "../shared/messages.ts";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { name as repoName, sameRepoSelection, type Board, type RegisteredSelection, type RepoRequest, type RepoSelection } from "../shared/rpc.ts";
 import type { RepoOperation, State } from "./state.ts";
-import { exec, message, OperationPending, ZootreeError, type Operation, type Zootree } from "./zootree.ts";
+import { exec, OperationPending, ZootreeError, type Operation, type Zootree } from "./zootree.ts";
 
 type Repository = Board["repos"][number];
 type PendingSelection = Extract<RepoSelection, { pending: true }>;
@@ -17,12 +18,12 @@ function expandPath(path: string) {
 
 async function validatePath(input: string) {
   const expanded = expandPath(input);
-  if (!isAbsolute(expanded)) throw new Error("请填写 daemon 主机上的绝对路径，或以 ~/ 开头的路径。");
-  const path = await realpath(expanded).catch(() => { throw new Error("Git 仓库路径不存在或无法访问。"); });
-  if (!(await stat(path)).isDirectory()) throw new Error("Git 仓库路径必须是目录。");
+  if (!isAbsolute(expanded)) throw new MessageError(msg("error.absoluteRepositoryPath"));
+  const path = await realpath(expanded).catch(() => { throw new MessageError(msg("error.repositoryPathMissing")); });
+  if (!(await stat(path)).isDirectory()) throw new MessageError(msg("error.repositoryNotDirectory"));
   const result = await exec("git", ["rev-parse", "--is-inside-work-tree"], { cwd: path, timeout: 8000 })
-    .catch(() => { throw new Error("该目录不是有效的 Git 工作目录。"); });
-  if (result.stdout.trim() !== "true") throw new Error("请选择 Git 工作目录。");
+    .catch(() => { throw new MessageError(msg("error.invalidGitWorktree")); });
+  if (result.stdout.trim() !== "true") throw new MessageError(msg("error.selectGitWorktree"));
   return path;
 }
 
@@ -41,18 +42,18 @@ async function localBranches(path: string) {
 }
 
 function branchError(path: string, selection: RepoSelection) {
-  return new Error(`仓库 ${selection.name ?? path} 的目标分支 ${selection.target_branch} 已不存在。请选择有效的本地目标分支。`);
+  return new MessageError(msg("error.selectedBranchMissing", { repo: selection.name ?? path, branch: selection.target_branch }));
 }
 
 function validateName(path: string, name: string | undefined) {
   if (!repoName.safeParse(name ?? basename(path)).success) {
-    throw new Error(`仓库 ${path} 的名称只能包含英文字母、数字、连字符和下划线。`);
+    throw new MessageError(msg("error.invalidRepositoryName", { path: path }));
   }
 }
 
 export function registrationFailure(error: unknown, names: string[]) {
   return names.length > 0 && !(error instanceof OperationPending)
-    ? new Error(`已登记仓库 ${names.join("、")}。${message(error)}`)
+    ? new MessageError(msg("error.repositoriesRegistered", { repos: names.join("、") }, [errorMessage(error)]))
     : error;
 }
 
@@ -71,7 +72,7 @@ export class Repositories {
   async branches(source: { name: string } | { path: string }) {
     if ("path" in source) return localBranches(await validatePath(source.path));
     const repo = (await this.zootree.repos()).find((repo) => repo.name === source.name);
-    if (!repo) throw new Error(`找不到已登记仓库 ${source.name}。`);
+    if (!repo) throw new MessageError(msg("error.registeredRepositoryMissing", { repo: source.name }));
     return localBranches(expandPath(repo.path));
   }
 
@@ -130,10 +131,10 @@ export class Repositories {
     if (current) {
       if (operation) this.remember(path);
       if (reuse) return current.name;
-      throw new Error(`该路径已登记为 ${current.name}。`);
+      throw new MessageError(msg("error.repositoryPathUsed", { repo: current.name }));
     }
     if (operation?.status === "dispatching" && (!operation.startedAt || !startedAt || operation.startedAt === startedAt)) {
-      throw new Error(`无法确认 ${path} 的登记请求是否已送达。请刷新仓库列表；若仍未登记，可在重启 Zootree daemon 后重试。`);
+      throw new MessageError(msg("error.repositoryRegistrationUnknown", { path: path }));
     }
     if (operation?.status === "accepted") await this.wait(operation.id);
     else {
@@ -149,7 +150,7 @@ export class Repositories {
       }
     }
     const registered = (await this.list()).find((repo) => repo.path === path);
-    if (!registered) throw new Error(`无法确认仓库 ${path} 的登记名称，请刷新后重试。`);
+    if (!registered) throw new MessageError(msg("error.repositoryNameUnknown", { path: path }));
     return registered.name;
   }
 
@@ -165,14 +166,14 @@ export class Repositories {
       }
       if (saved) return saved;
       const repo = inventory.find((repo) => repo.name === selected.name && (!selected.path || repo.path === selected.path));
-      if (!repo) throw new Error(`找不到已登记仓库 ${selected.name}。请选择可用的仓库。`);
+      if (!repo) throw new MessageError(msg("error.selectRegisteredRepository", { repo: selected.name }));
       if (!(await localBranches(repo.path)).branches.includes(selected.target_branch)) throw branchError(repo.path, selected);
       return { name: repo.name, path: repo.path, target_branch: selected.target_branch };
     }));
     const byPath = new Map<string, PreparedSelection>();
     for (const selection of checked) {
       const previous = byPath.get(selection.path);
-      if (previous && previous.target_branch !== selection.target_branch) throw new Error("每个仓库只能选择一个目标分支。");
+      if (previous && previous.target_branch !== selection.target_branch) throw new MessageError(msg("error.singleTargetPerRepository"));
       if (!previous || "pending" in previous) byPath.set(selection.path, selection);
     }
     return [...byPath.values()];
@@ -187,7 +188,7 @@ export class Repositories {
         if ("pending" in selection) {
           const { path, target_branch } = selection;
           // An operation ID from /repos cannot be resumed as a workspace creation.
-          const name = await this.register(path, selection.name, true).catch((error: unknown) => { throw new Error(message(error)); });
+          const name = await this.register(path, selection.name, true).catch((error: unknown) => { throw new MessageError(errorMessage(error)); });
           added.push(name);
           repos.push({ name, path, target_branch });
         } else repos.push(selection);
@@ -202,7 +203,7 @@ export class Repositories {
     const inventory = await this.list();
     for (const { name, path } of repos) {
       if (!inventory.some((repo) => repo.name === name && repo.path === path)) {
-        throw new Error(`仓库 ${name} 的登记已变更。请刷新列表并重新选择。`);
+        throw new MessageError(msg("error.repositoryRegistrationChanged", { repo: name }));
       }
     }
   }

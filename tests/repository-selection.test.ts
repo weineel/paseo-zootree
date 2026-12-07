@@ -1,3 +1,4 @@
+import { messageText } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -87,7 +88,7 @@ test("an unavailable saved branch permits editing Backlog but blocks conversion 
   const converted = { kind: "create" as const, id, fromBacklog: true, title: "Edited", description: "", repos };
   const rejected = await board.act(converted, paseo);
   assert.equal(rejected.state, "error");
-  assert.match(rejected.message, /develop.*不存在/);
+  assert.match(messageText(rejected.message), /develop.*不存在/);
   assert.equal((await board.snapshot()).backlog[0].title, "Edited");
   assert.deepEqual(await board.act({ ...converted, repos: [{ name: "api", path, target_branch: "main" }] }, paseo), { state: "ok" });
 });
@@ -107,7 +108,7 @@ test("workspace creation can be retried after registration succeeds and the work
     repos: [{ pending: true as const, name: "api", path, target_branch: "main" }] };
   const failed = await board.act(input, paseo);
   assert.equal(failed.state, "error");
-  assert.match(failed.message, /已登记仓库 api.*保存任务失败/);
+  assert.match(messageText(failed.message), /已登记仓库 api[\s\S]*保存任务失败/);
   board = openBoard();
   assert.deepEqual(await board.act(input, paseo), { state: "ok" });
   const saved = await board.snapshot();
@@ -126,7 +127,7 @@ test("retry after restart waits for the accepted registration before saving Back
   });
   const interrupted = await board.act(request, paseo);
   assert.equal(interrupted.state, "error");
-  assert.match(interrupted.message, /暂时读不到登记结果/);
+  assert.match(messageText(interrupted.message), /暂时读不到登记结果/);
 
   board = openBoard();
   const mutate = board.zootree.mutate.bind(board.zootree);
@@ -152,7 +153,7 @@ test("a lost acceptance response does not permit another registration while the 
   const alternative = { ...request, repos: [{ ...request.repos[0], name: "another-name" }] };
   const uncertain = await second.act(alternative, paseo);
   assert.equal(uncertain.state, "error");
-  assert.match(uncertain.message, /无法确认.*登记请求/);
+  assert.match(messageText(uncertain.message), /无法确认.*登记请求/);
   assert.deepEqual((await second.snapshot()).repos, []);
 
   await second.zootree.mutate("/repos", { path, name: "api" });
@@ -172,7 +173,7 @@ test("invalid default names are reported before registering any selected reposit
     { pending: true, path: invalid, target_branch: "main" },
   ] }, paseo);
   assert.equal(failed.state, "error");
-  assert.match(failed.message, /api\.v2.*名称/);
+  assert.match(messageText(failed.message), /api\.v2.*名称/);
   const saved = await board.snapshot();
   assert.deepEqual(saved.repos, []);
   assert.deepEqual(saved.backlog, []);
@@ -194,7 +195,7 @@ test("a saved TODO with a failed follow-up is reconciled with its Backlog draft"
     repos: [{ pending: true as const, path, name: "api", target_branch: "main" }] };
   const saved = await board.act(action, paseo);
   assert.equal(saved.state, "ok");
-  assert.match(saved.warnings?.[0] ?? "", /已创建.*保存最近模板失败/);
+  assert.match(messageText(saved.warnings?.[0] ?? ""), /已创建[\s\S]*保存最近模板失败/);
   assert.deepEqual(await board.act(action, paseo), { state: "ok" });
   assert.deepEqual((await board.snapshot()).backlog, []);
   assert.equal((await board.snapshot()).workspaces.length, 1);
@@ -227,10 +228,10 @@ for (const written of [true, false]) {
     const resumed = await second.act(input, paseo);
     if (written) {
       assert.equal(resumed.state, "ok");
-      assert.match(resumed.warnings?.[0] ?? "", /已创建.*操作记录已丢失/);
+      assert.match(messageText(resumed.warnings?.[0] ?? ""), /已创建[\s\S]*操作记录已丢失/);
     } else {
       assert.equal(resumed.state, "error");
-      assert.match(resumed.message, /未找到.*重试/);
+      assert.match(messageText(resumed.message), /未找到.*重试/);
       assert.deepEqual(await second.act(input, paseo), { state: "ok" });
     }
     const saved = await second.snapshot();

@@ -1,3 +1,5 @@
+import { msg } from "../shared/messages.ts";
+import { useLocale } from "./i18n.ts";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,6 +16,7 @@ export function SettingsScreen({ theme, host, layout }: PluginSurfaceProps) {
 }
 
 function SettingsContent({ hostId }: { hostId: string }) {
+  const { t, render } = useLocale();
   const [provider, setProvider] = useState<SkillProvider>("codex");
   const manage = useRpc(skillRpc);
   const board = useRpc(boardRpc);
@@ -29,44 +32,44 @@ function SettingsContent({ hostId }: { hostId: string }) {
   });
   const skill = check.data;
   const diagnostics = snapshot.data?.diagnostics;
-  useLogMessage(hostId, "client-skill", provider, "Agent 技能操作失败", install.error?.message ?? check.error?.message,
+  useLogMessage(hostId, "client-skill", provider, msg("skill.operationFailed"), install.error?.message ?? check.error?.message,
     install.isPending || check.isPending ? "pending" : install.isError || check.isError ? "error" : check.status);
-  useLogMessage(hostId, "client-skill-result", `${provider}:${skill?.status ?? "pending"}`, "Agent 技能", skill?.message, check.status,
+  useLogMessage(hostId, "client-skill-result", `${provider}:${skill?.status ?? "pending"}`, msg("skill.section"), skill?.message, check.status,
     skill?.status === "error" ? "error" : skill?.status === "conflict" ? "warning" : "info", false);
   return <>
     <RepoSettings hostId={hostId} board={snapshot.data} loading={snapshot.isPending} refreshing={snapshot.isFetching}
       error={snapshot.error} refresh={() => snapshot.refetch()} />
-    <SettingsSection title="Agent 技能">
+    <SettingsSection title={t("skill.section")}>
       <View style={{ gap: tokens.space.md }}>
-        <Label muted variant="small">为 Agent 安装官方技能，以使用 Zootree 管理工作区。</Label>
+        <Label muted variant="small">{t("skill.hint")}</Label>
         <SettingsCard testID="zootree-skill-settings-card">
-          <SettingsSelect label="Agent" value={provider} disabled={install.isPending}
+          <SettingsSelect label={t("skill.agent")} value={provider} disabled={install.isPending}
             options={[{ value: "codex", label: "Codex" }, { value: "claude", label: "Claude Code" }]}
             onValueChange={(value) => { install.reset(); setProvider(skillProvider.parse(value)); }} />
-          <SettingsAction label="官方 zootree-usage v0.2.3" hint={skill?.path}
-            actionLabel="安装" disabled={install.isPending || check.isPending}
+          <SettingsAction label={t("skill.official")} hint={skill?.path}
+            actionLabel={t("common.install")} disabled={install.isPending || check.isPending}
             onPress={() => install.mutate(provider)} />
         </SettingsCard>
-        {check.isPending && <Label muted>正在检查 daemon 主机上的技能目录…</Label>}
-        {skill && <Label danger={skill.status === "error" || skill.status === "conflict"}>{skill.message}</Label>}
+        {check.isPending && <Label muted>{t("skill.checking")}</Label>}
+        {skill && <Label danger={skill.status === "error" || skill.status === "conflict"}>{render(skill.message)}</Label>}
         {(install.error || check.error) && <Label danger>{install.error?.message ?? check.error?.message}</Label>}
-        {check.error && <Row><Button label="重试检查技能" disabled={check.isFetching} onPress={() => void check.refetch()} /></Row>}
+        {check.error && <Row><Button label={t("skill.retryCheck")} disabled={check.isFetching} onPress={() => void check.refetch()} /></Row>}
       </View>
     </SettingsSection>
-    <SettingsSection title="连接状态">
+    <SettingsSection title={t("connection.section")}>
       <View style={{ gap: tokens.space.md }}>
         <SettingsCard testID="zootree-connection-settings-card">
-          <SettingsAction label={diagnostics?.version ? `Zootree ${diagnostics.version}` : "检测 Zootree"}
-            hint={snapshot.isPending ? "正在检测当前 daemon 主机…" : diagnostics?.error ? "连接异常" : "当前 daemon 主机"}
-            actionLabel="重新检测" disabled={snapshot.isFetching} onPress={() => void snapshot.refetch()} />
+          <SettingsAction label={diagnostics?.version ? `Zootree ${diagnostics.version}` : t("connection.check")}
+            hint={snapshot.isPending ? t("connection.checking") : diagnostics?.error ? t("connection.problem") : t("connection.host")}
+            actionLabel={t("connection.recheck")} disabled={snapshot.isFetching} onPress={() => void snapshot.refetch()} />
           {(diagnostics?.path || diagnostics?.config) && <View style={{ paddingHorizontal: tokens.space.lg, paddingVertical: tokens.space.sm, gap: tokens.space.sm }}>
-            {diagnostics?.path && <View style={{ gap: 3 }}><Label muted variant="small">可执行文件</Label>
+            {diagnostics?.path && <View style={{ gap: 3 }}><Label muted variant="small">{t("connection.binary")}</Label>
               <Label mono variant="small" selectable>{diagnostics.path}</Label></View>}
-            {diagnostics?.config && <View style={{ gap: 3 }}><Label muted variant="small">配置文件</Label>
+            {diagnostics?.config && <View style={{ gap: 3 }}><Label muted variant="small">{t("connection.config")}</Label>
               <Label mono variant="small" selectable>{diagnostics.config}</Label></View>}
           </View>}
         </SettingsCard>
-        {(diagnostics?.error || snapshot.error) && <Label danger>{diagnostics?.error ?? snapshot.error?.message}</Label>}
+        {(diagnostics?.error || snapshot.error) && <Label danger>{render(diagnostics?.error ?? snapshot.error?.message)}</Label>}
       </View>
     </SettingsSection>
   </>;

@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n.ts";
 import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Pressable, View, type ScrollView as NativeScrollView } from "react-native";
@@ -14,6 +15,7 @@ type Props = {
 };
 
 export function DetailPanel(props: Props) {
+  const { t, rtl } = useLocale();
   const ui = useUi(), c = useColors(), look = usePalette();
   const scope = useModalScope();
   useModalDismiss(ui.compact && props.open, props.onClose);
@@ -31,8 +33,8 @@ export function DetailPanel(props: Props) {
   const resize = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 3,
     onPanResponderGrant: () => { startWidth.current = latest.current.width; },
-    onPanResponderMove: (_, g) => latest.current.onResize(Math.max(tokens.detail.min, Math.min(tokens.detail.max, startWidth.current - g.dx))),
-  }), []);
+    onPanResponderMove: (_, g) => latest.current.onResize(Math.max(tokens.detail.min, Math.min(tokens.detail.max, startWidth.current + (rtl ? g.dx : -g.dx)))),
+  }), [rtl]);
   const currentFull = useRef(full); currentFull.current = full;
   const handle = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 8 && Math.abs(g.dy) > Math.abs(g.dx),
@@ -43,7 +45,7 @@ export function DetailPanel(props: Props) {
     },
   }), []);
   const content = <TypographyScale factor={ui.platform !== "web" && props.mode === "floating" ? tokens.detail.tablet.typeScale : 1}><DetailBody key={props.card.key} {...props} /></TypographyScale>;
-  if (ui.compact) return <Modal title="任务详情" open={props.open} onOpenChange={(open) => { if (!open) props.onClose(); }}>
+  if (ui.compact) return <Modal title={t("detail.title")} open={props.open} onOpenChange={(open) => { if (!open) props.onClose(); }}>
     <Modal.Content scrollable={false} style={{ flex: 1 }} contentContainerStyle={{ flex: 1, minHeight: 0, padding: 0, gap: 0 }}><ModalScope value={scope}>{content}</ModalScope></Modal.Content>
   </Modal>;
   if (!present) return null;
@@ -51,20 +53,20 @@ export function DetailPanel(props: Props) {
   return <Animated.View accessibilityElementsHidden={!props.open} pointerEvents={props.open ? "auto" : "none"}
     testID="zootree-detail-panel" style={{ backgroundColor: c.surface0, minHeight: 0, flexShrink: 0, zIndex: 20,
       borderRadius: props.mode === "sheet" ? 0 : tokens.radius.detail,
-      ...(props.mode === "inline" ? { width: props.width, marginLeft: tokens.detail.gap } : sheet
+      ...(props.mode === "inline" ? { width: props.width, marginStart: tokens.detail.gap } : sheet
         ? { position: "absolute", bottom: 0, left: 0, right: 0, height: full ? props.area - tokens.sheet.fullGap : Math.round(props.area * tokens.sheet.half) }
-        : { position: "absolute", top: 0, right: 0, bottom: 0, width: props.width }),
-      borderColor: c.border, borderLeftWidth: sheet ? 0 : .5, borderTopWidth: sheet ? .5 : 0,
-      shadowColor: "#000", shadowOpacity: look.dark ? .35 : .12, shadowRadius: 12, shadowOffset: { width: -4, height: 0 },
+        : { position: "absolute", top: 0, end: 0, bottom: 0, width: props.width }),
+      borderColor: c.border, borderStartWidth: sheet ? 0 : .5, borderTopWidth: sheet ? .5 : 0,
+      shadowColor: "#000", shadowOpacity: look.dark ? .35 : .12, shadowRadius: 12, shadowOffset: { width: rtl ? 4 : -4, height: 0 },
       opacity: animation, transform: ui.reducedMotion ? [] : [{ translateY: animation.interpolate({ inputRange: [0, 1], outputRange: [sheet ? tokens.motion.offset : tokens.space.sm, 0] }) }],
     }}>
-    {sheet && <View {...handle.panHandlers}><Pressable accessibilityRole="button" accessibilityLabel={full ? "收起详情面板" : "展开详情面板"}
+    {sheet && <View {...handle.panHandlers}><Pressable accessibilityRole="button" accessibilityLabel={full ? t("detail.collapse") : t("detail.expand")}
       onPress={() => setFull((value) => !value)} style={{ minHeight: 44, alignItems: "center", justifyContent: "center" }}>
       <View style={{ width: tokens.sheet.handleWidth, height: tokens.sheet.handleHeight, borderRadius: tokens.sheet.handleHeight / 2, backgroundColor: c.foregroundMuted }} />
     </Pressable></View>}
     {content}
-    {!sheet && ui.platform === "web" && !ui.touch && <View {...resize.panHandlers} style={{ position: "absolute", top: 0, bottom: 0, left: -4, width: 8 }}>
-      <Pressable accessibilityRole="adjustable" accessibilityLabel="调整详情宽度" onPress={() => {
+    {!sheet && ui.platform === "web" && !ui.touch && <View {...resize.panHandlers} style={{ position: "absolute", top: 0, bottom: 0, start: -4, width: 8 }}>
+      <Pressable accessibilityRole="adjustable" accessibilityLabel={t("detail.resize")} onPress={() => {
         const now = Date.now(); if (now - click.current < 300) props.onResize(tokens.detail.width); click.current = now;
       }} style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
         <View style={{ width: 2, height: 40, borderRadius: 1, backgroundColor: c.foregroundMuted, opacity: .25 }} />
@@ -74,37 +76,38 @@ export function DetailPanel(props: Props) {
 }
 
 function DetailBody({ card, session, busy, onClose, onAction, index, count, onStep }: Props) {
+  const { t, rtl, locale } = useLocale();
   const c = useColors(), ui = useUi();
   const scroll = useRef<NativeScrollView>(null), restored = useRef(false);
   const item = card.kind === "task" ? card.task : card.draft, primary = primaryAction(card);
   const secondary: { label: string; kind: CardAction; icon: string; danger?: boolean }[] = card.kind === "backlog"
-    ? [{ label: "编辑", kind: "edit", icon: "Pencil" }]
+    ? [{ label: t("action.edit"), kind: "edit", icon: "Pencil" }]
     : [
-      ...(canOpen(card.task) && primary.kind !== "open" ? [{ label: "打开工作区", kind: "open" as const, icon: "ArrowUpRight" }] : []),
-      ...(card.task.status === "in_progress" ? [{ label: "完成", kind: "done" as const, icon: "CircleCheck" }] : []),
-      ...((card.task.status === "done" || card.task.status === "canceled") && primary.kind !== "reopen" ? [{ label: "重开", kind: "reopen" as const, icon: "RotateCcw" }] : []),
-      ...(card.task.status !== "done" && card.task.status !== "canceled" ? [{ label: "取消任务", kind: "cancel" as const, icon: "CircleSlash", danger: true }] : []),
-      ...(card.task.status === "canceled" ? [{ label: "删除任务", kind: "delete" as const, icon: "Trash2", danger: true }] : []),
+      ...(canOpen(card.task) && primary.kind !== "open" ? [{ label: t("action.open"), kind: "open" as const, icon: "ArrowUpRight" }] : []),
+      ...(card.task.status === "in_progress" ? [{ label: t("action.finish"), kind: "done" as const, icon: "CircleCheck" }] : []),
+      ...((card.task.status === "done" || card.task.status === "canceled") && primary.kind !== "reopen" ? [{ label: t("action.reopen"), kind: "reopen" as const, icon: "RotateCcw" }] : []),
+      ...(card.task.status !== "done" && card.task.status !== "canceled" ? [{ label: t("action.cancelTask"), kind: "cancel" as const, icon: "CircleSlash", danger: true }] : []),
+      ...(card.task.status === "canceled" ? [{ label: t("action.delete"), kind: "delete" as const, icon: "Trash2", danger: true }] : []),
     ];
   return <View testID="zootree-details" style={{ flex: 1, minHeight: 0 }}>
     <Row style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: .5, borderColor: c.border, justifyContent: "space-between" }}>
-      <Row style={{ gap: 4 }}><Button icon="ChevronLeft" iconOnly kind="plain" label="上一个任务" disabled={index <= 0} onPress={() => onStep(-1)} />
-        <Label muted variant="small">{index + 1} / {count}</Label><Button icon="ChevronRight" iconOnly kind="plain" label="下一个任务" disabled={index >= count - 1} onPress={() => onStep(1)} /></Row>
-      {!ui.compact && <Button icon="X" iconOnly kind="plain" label="关闭详情" onPress={onClose} />}
+      <Row style={{ gap: 4 }}><Button icon={rtl ? "ChevronRight" : "ChevronLeft"} iconOnly kind="plain" label={t("detail.previous")} disabled={index <= 0} onPress={() => onStep(-1)} />
+        <Label muted variant="small">{(index + 1).toLocaleString(locale)} / {count.toLocaleString(locale)}</Label><Button icon={rtl ? "ChevronLeft" : "ChevronRight"} iconOnly kind="plain" label={t("detail.next")} disabled={index >= count - 1} onPress={() => onStep(1)} /></Row>
+      {!ui.compact && <Button icon="X" iconOnly kind="plain" label={t("detail.close")} onPress={onClose} />}
     </Row>
     <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ padding: ui.compact ? 12 : 16, gap: 20 }}
       onContentSizeChange={() => { if (!restored.current) { scroll.current?.scrollTo({ y: session.detailsScroll[card.key] ?? 0, animated: false }); restored.current = true; } }}
       onScroll={(event) => { session.detailsScroll[card.key] = event.nativeEvent.contentOffset.y; ui.hideHint(); }} scrollEventThrottle={100}>
       <View style={{ gap: 8 }}>
-        <Row><Glyph name={card.kind === "backlog" ? "Inbox" : "CircleDot"} muted size={14} /><Label variant="small" muted>{card.kind === "backlog" ? "Backlog" : card.task.status === "in_progress" ? "In Progress" : card.task.status === "pending" ? "TODO" : card.task.status === "done" ? "Done" : "Cancel"}</Label></Row>
+        <Row><Glyph name={card.kind === "backlog" ? "Inbox" : "CircleDot"} muted size={14} /><Label variant="small" muted>{t(`lane.${card.kind === "backlog" ? "backlog" : card.task.status}`)}</Label></Row>
         <Label bold variant="xl" selectable>{item.title}</Label>
       </View>
-      {card.kind === "backlog" ? <View style={{ gap: 8 }}><Label bold>描述</Label><Label selectable muted={!card.draft.description}>{card.draft.description || "暂无描述"}</Label></View>
+      {card.kind === "backlog" ? <View style={{ gap: 8 }}><Label bold>{t("detail.description")}</Label><Label selectable muted={!card.draft.description}>{card.draft.description || t("detail.noDescription")}</Label></View>
         : <Detail task={card.task} />}
     </ScrollView>
     <Row style={{ padding: 12, borderTopWidth: .5, borderColor: c.border, justifyContent: "flex-end" }}>
       {secondary.map((action) => <Button key={action.kind} label={action.label} icon={action.icon} danger={action.danger} disabled={busy} small onPress={() => onAction(card, action.kind)} />)}
-      <Button label={primary.label} icon={primary.icon} kind="outline" small disabled={busy} onPress={() => onAction(card, primary.kind)} />
+      <Button label={t(primary.labelKey)} icon={primary.icon} kind="outline" small disabled={busy} onPress={() => onAction(card, primary.kind)} />
     </Row>
   </View>;
 }

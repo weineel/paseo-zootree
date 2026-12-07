@@ -1,3 +1,5 @@
+import { errorMessage, MessageError, msg, type Message } from "../shared/messages.ts";
+import { useLocale } from "./i18n.ts";
 import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -22,6 +24,7 @@ export function BoardScreen(props: PluginScreenProps & { openSettings: () => voi
 }
 
 function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { openSettings: () => void }) {
+  const { t, render } = useLocale();
   const read = useRpc(boardQueryRpc), markRead = useRpc(readLogsRpc), act = useRpc(actionRpc), newDraft = useRpc(draftIdRpc);
   const dismiss = useRpc(dismissOperationRpc), stop = useRpc(stopOperationRpc);
   const cache = useQueryClient();
@@ -38,7 +41,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   const [operationView, setOperationView] = useState<string | null>(null);
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [busy, setBusy] = useState(false), [restore, setRestore] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Message | null>(null);
   const pending = useRef(false), intents = useRef(new Map<string, Intent>()), viewEpoch = useRef(0);
   const currentView = useRef(operationView); currentView.current = operationView;
   const displayKey = JSON.stringify({ filter: applied, limits });
@@ -59,8 +62,8 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     if (board?.querySupported === false && (filter.keyword || filter.repos.length || filter.unassigned)) filterChange(emptyFilter());
   }, [board?.querySupported]);
   useEffect(() => {
-    if (query.error) void logs.publish({ source: "client-query", key: "board", severity: "error", title: "读取看板失败", message: query.error.message, active: true });
-    else if (query.isSuccess && !query.isFetching && !query.isPlaceholderData) void logs.publish({ source: "client-query", key: "board", severity: "error", title: "读取看板失败", message: "", active: false });
+    if (query.error) void logs.publish({ source: "client-query", key: "board", severity: "error", title: msg("board.readFailed"), message: query.error.message, active: true });
+    else if (query.isSuccess && !query.isFetching && !query.isPlaceholderData) void logs.publish({ source: "client-query", key: "board", severity: "error", title: msg("board.readFailed"), message: "", active: false });
   }, [query.error, query.isSuccess, query.isFetching, query.isPlaceholderData]);
   useEffect(() => { if (recordsOpen && !dialog && !operationView) logs.acknowledge(); }, [recordsOpen, dialog, operationView, logs.logs.length]);
   useEffect(() => { if (query.isSuccess) void logs.retry(); }, [query.dataUpdatedAt]);
@@ -70,7 +73,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     const sequence = board.logSequence; readThrough.current = sequence; logs.acknowledge();
     cache.setQueryData<BoardQuery>(key, (value) => value ? { ...value, unreadExceptions: 0 } : value);
     void markRead({ clientId, throughSequence: sequence }).then(() => cache.invalidateQueries({ queryKey: ["zootree", "board-query", host.id] }))
-      .catch((value: unknown) => { readThrough.current = -1; void logs.publish({ source: "client-log", key: "read", severity: "error", title: "标记日志已查看失败", message: value instanceof Error ? value.message : String(value) }); });
+      .catch((value: unknown) => { readThrough.current = -1; void logs.publish({ source: "client-log", key: "read", severity: "error", title: msg("log.markReadFailed"), message: value instanceof Error ? value.message : String(value) }); });
   }, [recordsOpen, dialog, operationView, board?.logSequence]);
   const job = board?.operations.find((entry) => entry.id === operationView);
   const confirmation: Confirmation | null = job && isOperationConfirmation(job.result)
@@ -79,7 +82,7 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
   const operate = async (fn: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true; setBusy(true); setError(null);
-    try { await fn(); } catch (error) { const message = error instanceof Error ? error.message : String(error); setError(message); void logs.publish({ source: "client-action", key: `${Date.now()}`, severity: "error", title: "操作请求失败", message }); }
+    try { await fn(); } catch (error) { const message = errorMessage(error); setError(message); void logs.publish({ source: "client-action", key: `${Date.now()}`, severity: "error", title: msg("operation.requestFailed"), message }); }
     finally { pending.current = false; setBusy(false); }
   };
   const close = () => {
@@ -159,7 +162,10 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     else if (kind === "start" || kind === "done" || kind === "cancel" || kind === "reopen" || kind === "delete") openDialog({ type: kind, task: card.task });
   };
   const requestStop = (id: string) => void operate(async () => {
-    await stop({ id }); await logs.publish({ source: "client-stop", key: id, severity: "info", title: "已请求停止", message: "已请求停止，正在等待 Zootree 的最终结果。" }); await query.refetch();
+    const { error } = await stop({ id });
+    if (error) throw new MessageError(error);
+    await logs.publish({ source: "client-stop", key: id, severity: "info", title: msg("operation.stopRequested"), message: msg("operation.stopWaiting") });
+    await query.refetch();
   });
   const showResult = (entry: BoardOperation) => { viewEpoch.current++; setError(null); setOperationView(entry.id); setDialog(null); };
   const changeRecords = (open: boolean) => { viewEpoch.current++; if (open) logs.acknowledge(); setRecordsOpen(open); };
@@ -173,8 +179,8 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
     if (!job || (job.input.kind !== "done" && job.input.kind !== "cancel")) return;
     submit({ ...job.input, continueCleanup: job.id });
   };
-  const formTitle = dialog?.type === "create" ? "创建 TODO" : dialog?.type === "backlog" ? dialog.item ? "编辑 Backlog" : "新建 Backlog"
-    : dialog?.type === "start" ? "启动任务" : dialog?.type === "done" ? "完成任务" : dialog?.type === "cancel" ? "取消任务" : dialog?.type === "delete" ? "删除取消任务？" : "重开任务";
+  const formTitle = dialog?.type === "create" ? t("action.create") : dialog?.type === "backlog" ? dialog.item ? t("action.editBacklog") : t("board.newBacklog")
+    : dialog?.type === "start" ? t("action.startTask") : dialog?.type === "done" ? t("action.finishTask") : dialog?.type === "cancel" ? t("action.cancelTask") : dialog?.type === "delete" ? t("action.deleteCanceledQuestion") : t("action.reopenTask");
   const formProps = { hostId: host.id, busy, submit: (request: Action) => {
     if (request.kind === "delete-backlog") { Keyboard.dismiss(); setDeleteRequest(request); }
     else submit(request);
@@ -187,13 +193,13 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
       recordsOpen={recordsOpen} onRecordsOpenChange={changeRecords}
       onRefresh={() => void query.refetch()} onSettings={openSettings} onNewBacklog={() => openDialog({ type: "backlog" })}
       onNewTask={() => createDraft()} onAction={action} onResult={showResult} onStop={requestStop} />
-    <FormModal title={deleteRequest ? "删除 Backlog？" : operationView ? confirmation ? "确认操作" : "操作进度与结果" : formTitle} open={!!dialog || !!operationView}
+    <FormModal title={deleteRequest ? t("action.deleteBacklogQuestion") : operationView ? confirmation ? t("operation.confirm") : t("operation.progressAndResult") : formTitle} open={!!dialog || !!operationView}
       size={confirmation || deleteRequest || (!operationView && dialog?.type === "delete") ? "confirmation" : "form"}
       onRequestClose={() => dismissCurrent.current()} dismissOnBackdrop={!confirmation && !deleteRequest && dialog?.type !== "delete"}>
-        {error && <View style={{ padding: 12 }}><Note danger>{error}</Note></View>}
+        {error && <View style={{ padding: 12 }}><Note danger>{render(error)}</Note></View>}
         {dialog && <View style={{ flex: 1, minHeight: 0, display: operationView || deleteRequest ? "none" : "flex" }}>
-          {dialog.type === "backlog" && <DraftForm {...formProps} type="backlog" item={dialog.item} id="" repos={board?.repos ?? []} reposError={board?.reposError} />}
-          {dialog.type === "create" && <DraftForm {...formProps} type="create" item={dialog.item} id={dialog.id} repos={board?.repos ?? []} reposError={board?.reposError} />}
+          {dialog.type === "backlog" && <DraftForm {...formProps} type="backlog" item={dialog.item} id="" repos={board?.repos ?? []} reposError={render(board?.reposError)} />}
+          {dialog.type === "create" && <DraftForm {...formProps} type="create" item={dialog.item} id={dialog.id} repos={board?.repos ?? []} reposError={render(board?.reposError)} />}
           {dialog.type === "start" && <StartForm {...formProps} task={dialog.task} />}
           {dialog.type === "done" && <DoneForm {...formProps} task={dialog.task} />}
           {dialog.type === "cancel" && <CancelForm {...formProps} task={dialog.task} />}
@@ -215,45 +221,47 @@ function BoardContent({ host, navigation, openSettings }: PluginScreenProps & { 
 function OperationView({ job, busy, returnToRecords, onClose, onStop, onBack, onContinueCleanup }: {
   job?: BoardOperation; busy: boolean; returnToRecords: boolean; onClose: () => void; onStop: () => void; onBack?: () => void; onContinueCleanup?: () => void;
 }) {
+  const { t, render } = useLocale();
   const result = job?.result;
   return <FormFrame footer={<>
-    {onContinueCleanup && <Button label="继续清理" primary disabled={busy} onPress={onContinueCleanup} />}
-    {onBack && <Button label="返回表单" onPress={onBack} />}
-    {!result && job?.operationId && <Button label="请求停止" icon="Square" danger disabled={busy} onPress={onStop} />}
-    <Button label={returnToRecords ? "返回操作日志" : result ? "返回任务列表" : "先返回任务列表"} primary onPress={onClose} />
+    {onContinueCleanup && <Button label={t("operation.continueCleanup")} primary disabled={busy} onPress={onContinueCleanup} />}
+    {onBack && <Button label={t("operation.backToForm")} onPress={onBack} />}
+    {!result && job?.operationId && <Button label={t("operation.requestStop")} icon="Square" danger disabled={busy} onPress={onStop} />}
+    <Button label={returnToRecords ? t("operation.backToLog") : result ? t("operation.backToBoard") : t("operation.returnToBoard")} primary onPress={onClose} />
   </>}>
-    <Label bold variant="lg">{!result ? "操作进行中" : result.state === "error" ? "操作未完成" : "操作结果"}</Label>
+    <Label bold variant="lg">{!result ? t("operation.inProgress") : result.state === "error" ? t("operation.incomplete") : t("operation.result")}</Label>
     {job && "name" in job.input && <Label mono muted>{job.input.name}</Label>}
-    {!result ? <Note>{job?.operationId ? "正在跟踪 Zootree 操作。你可以先返回，操作会继续执行。" : "正在提交操作。你可以先返回，稍后查看结果。"}</Note>
-      : result.state === "error" || result.state === "observed" ? <Note danger={result.state === "error"}>{result.message}</Note>
-        : <Note icon="CircleCheck">{result.state === "ok" ? result.warnings?.join("\n") || "操作已完成。" : "请返回任务列表核对最新状态。"}</Note>}
+    {!result ? <Note>{job?.operationId ? t("operation.tracking") : t("operation.submitting")}</Note>
+      : result.state === "error" || result.state === "observed" ? <Note danger={result.state === "error"}>{render(result.message)}</Note>
+        : <Note icon="CircleCheck">{result.state === "ok" ? result.warnings?.map(render).join("\n") || t("operation.completed") : t("operation.reviewBoard")}</Note>}
     {job?.operationId && <Label mono muted selectable variant="small">{job.operationId}</Label>}
   </FormFrame>;
 }
 
 function ConfirmationView({ value, busy, onExit, onConfirm }: { value: Confirmation; busy: boolean; onExit: () => void; onConfirm: () => void }) {
+  const { t } = useLocale();
   const c = useColors(), { result } = value;
-  const title = result.state === "switches" ? "确认切换分支" : result.state === "preview" ? "确认覆盖 worktree"
-    : result.state === "cleanup-processes" ? "工作区仍有进程运行" : "确认丢弃未提交改动";
+  const title = result.state === "switches" ? t("confirm.switchBranches") : result.state === "preview" ? t("confirm.overwriteWorktrees")
+    : result.state === "cleanup-processes" ? t("confirm.runningProcesses") : t("confirm.discardChanges");
   return <FormFrame fitContent footer={<>
-    <Button label="退出操作" disabled={busy} onPress={onExit} />
-    <Button label={result.state === "switches" ? "确认切换并继续" : result.state === "preview" ? "确认覆盖并重开" : result.state === "cleanup-processes" ? "继续操作" : value.request.kind === "delete" ? "确认丢弃并删除" : "确认丢弃并取消"}
+    <Button label={t("confirm.exit")} disabled={busy} onPress={onExit} />
+    <Button label={result.state === "switches" ? t("confirm.switchAndContinue") : result.state === "preview" ? t("confirm.overwriteAndReopen") : result.state === "cleanup-processes" ? t("confirm.continue") : value.request.kind === "delete" ? t("confirm.discardAndDelete") : t("confirm.discardAndCancel")}
       primary={result.state === "switches" || result.state === "cleanup-processes"} danger={result.state === "uncommitted" || result.state === "preview"} disabled={busy} onPress={onConfirm} />
   </>}>
     <Label bold variant="lg">{title}</Label>
     {result.state === "switches" ? <>
-      <Note>以下注册仓库需要切换到目标分支，再合入任务分支。</Note>
+      <Note>{t("confirm.switchHint")}</Note>
       {result.switches.map((item) => <View key={item.repo} style={{ gap: 6, padding: 12, borderWidth: .5, borderColor: c.border, borderRadius: 8 }}>
-        <Label bold>{item.repo}</Label><Label mono selectable>当前分支 {item.current} → 目标分支 {item.target}</Label>
-        <Label muted mono selectable variant="small">待合入 {item.workspace_branch}</Label>
+        <Label bold>{item.repo}</Label><Label mono selectable>{t("confirm.branchChange", { current: item.current, target: item.target })}</Label>
+        <Label muted mono selectable variant="small">{t("confirm.incoming", { branch: item.workspace_branch })}</Label>
       </View>)}
     </> : result.state === "preview" ? <>
-      <Note danger>覆盖会删除所列路径内的未提交和未跟踪文件。</Note>
+      <Note danger>{t("confirm.overwriteHint")}</Note>
       {result.lines.map((line, index) => <Label key={index} selectable mono variant="read">{line}</Label>)}
     </> : result.state === "cleanup-processes" ? <>
-      <Note>这些进程正在使用工作区。你可以先停止它们，也可以继续。</Note>
+      <Note>{t("confirm.processHint")}</Note>
       {result.processes.map((process) => <Label key={process.pid} mono selectable>{process.command} (PID {process.pid})</Label>)}
-    </> : <><Note danger>继续会删除以下仓库中已确认的未提交改动。</Note>
+    </> : <><Note danger>{t("confirm.discardHint")}</Note>
       {result.changes.map((change) => <Label key={change.repo} selectable mono>{change.repo}</Label>)}
     </>}
   </FormFrame>;
@@ -262,26 +270,28 @@ function ConfirmationView({ value, busy, onExit, onConfirm }: { value: Confirmat
 function DeleteBacklogConfirmation({ title, busy, onExit, onConfirm }: {
   title: string; busy: boolean; onExit: () => void; onConfirm: () => void;
 }) {
+  const { t } = useLocale();
   const first = useInitialFocus();
   return <FormFrame fitContent footer={<>
-    <Button elementRef={first} label="取消删除" disabled={busy} onPress={onExit} />
-    <Button label="确认删除 Backlog" danger disabled={busy} onPress={onConfirm} />
+    <Button elementRef={first} label={t("confirm.keepTask")} disabled={busy} onPress={onExit} />
+    <Button label={t("confirm.deleteBacklog")} danger disabled={busy} onPress={onConfirm} />
   </>}>
     <Label bold>{title}</Label>
-    <Note danger>删除后，这条已保存的 Backlog 无法恢复。</Note>
+    <Note danger>{t("confirm.deleteBacklogHint")}</Note>
   </FormFrame>;
 }
 
 function DeleteTaskConfirmation({ task, busy, onExit, onConfirm }: {
   task: Task; busy: boolean; onExit: () => void; onConfirm: () => void;
 }) {
+  const { t } = useLocale();
   const first = useInitialFocus();
   return <FormFrame fitContent footer={<>
-    <Button elementRef={first} label="取消删除" disabled={busy} onPress={onExit} />
-    <Button label="确认删除任务" icon="Trash2" danger disabled={busy} onPress={onConfirm} />
+    <Button elementRef={first} label={t("confirm.keepTask")} disabled={busy} onPress={onExit} />
+    <Button label={t("confirm.deleteTask")} icon="Trash2" danger disabled={busy} onPress={onConfirm} />
   </>}>
     <Label bold>{task.title}</Label>
-    <Note danger>删除后无法恢复或重开此任务。残留的 worktree 将被清理，并按现有规则移除对应 Paseo 关联；未提交改动需要另行确认。</Note>
-    <Label muted>源仓库、任务分支和持久化会话历史将保留。</Label>
+    <Note danger>{t("confirm.deleteTaskHint")}</Note>
+    <Label muted>{t("confirm.deleteTaskRetained")}</Label>
   </FormFrame>;
 }

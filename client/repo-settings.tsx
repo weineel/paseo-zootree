@@ -1,3 +1,5 @@
+import { msg, type Message } from "../shared/messages.ts";
+import { useLocale } from "./i18n.ts";
 import { useRpc } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsSection, TextInput } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,14 +13,15 @@ import { directoryName, RepositoryFields, useRepositoryInput } from "./repositor
 
 type Request = { kind: "add"; path: string; name?: string } | { kind: "remove"; name: string };
 type Pending = { operationId?: string; request: Request };
-type Result = { operationId?: string; repoName?: string; error?: string };
-type Feedback = { failure?: string | null; notice?: string | null };
+type Result = { operationId?: string; repoName?: string; error?: Message };
+type Feedback = { failure?: Message | null; notice?: Message | null };
 type Dialog = "add" | { name: string } | null;
 
 export function RepoSettings({ hostId, board, loading, refreshing, error, refresh }: {
   hostId: string; board?: Board; loading: boolean; refreshing: boolean; error: Error | null;
   refresh: () => Promise<unknown>;
 }) {
+  const { t, locale, render } = useLocale();
   const c = useColors();
   const ui = useUi();
   const cache = useQueryClient();
@@ -35,8 +38,8 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
   const searchInput = useRef<NativeTextInput>(null);
   const feedback = useQuery<Feedback>({ queryKey: feedbackKey, queryFn: async () => ({}), enabled: false, initialData: {}, gcTime: Infinity });
   const { failure, notice } = feedback.data;
-  const setFailure = (failure: string | null) => cache.setQueryData<Feedback>(feedbackKey, (previous) => ({ ...previous, failure }));
-  const setNotice = (notice: string | null) => cache.setQueryData<Feedback>(feedbackKey, (previous) => ({ ...previous, notice }));
+  const setFailure = (failure: Message | null) => cache.setQueryData<Feedback>(feedbackKey, (previous) => ({ ...previous, failure }));
+  const setNotice = (notice: Message | null) => cache.setQueryData<Feedback>(feedbackKey, (previous) => ({ ...previous, notice }));
   const finish = useCallback(async (request: Request, result: Result) => {
     await cache.invalidateQueries({ queryKey: ["zootree", "board", hostId] });
     cache.setQueryData(["zootree", "repo-operation", hostId], null);
@@ -46,7 +49,7 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
     }
     setDialog(null);
     cache.setQueryData(["zootree", "repo-feedback", hostId], {
-      notice: request.kind === "add" ? `已添加仓库 ${result.repoName ?? request.name ?? directoryName(request.path)}。` : `已移除仓库 ${request.name} 的登记。`,
+      notice: request.kind === "add" ? msg("repo.added", { repo: result.repoName ?? request.name ?? directoryName(request.path) }) : msg("repo.removed", { repo: request.name }),
     });
   }, [cache, hostId]);
   const mutation = useMutation({
@@ -72,9 +75,9 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
   const repos = board?.repos ?? [];
   const query = search.trim().toLowerCase();
   const visibleRepos = query ? repos.filter((repo) => repo.name.toLowerCase().includes(query) || repo.path.toLowerCase().includes(query)) : repos;
-  useLogMessage(hostId, "client-repo-action", "request", "仓库操作未完成", failure, failure ? "error" : "idle", "error", false);
-  useLogMessage(hostId, "client-repo-action", "notice", "仓库操作已完成", notice, notice ? "success" : "idle", "success", false);
-  useLogMessage(hostId, "client-repo-track", tracked?.operationId ?? "none", "查询仓库操作失败", tracking.error?.message, tracked?.operationId ? tracking.status : "idle");
+  useLogMessage(hostId, "client-repo-action", "request", msg("repo.operationFailed"), failure, failure ? "error" : "idle", "error", false);
+  useLogMessage(hostId, "client-repo-action", "notice", msg("repo.operationCompleted"), notice, notice ? "success" : "idle", "success", false);
+  useLogMessage(hostId, "client-repo-track", tracked?.operationId ?? "none", msg("repo.trackingFailed"), tracking.error?.message, tracked?.operationId ? tracking.status : "idle");
   const listingError = error?.message ?? board?.reposError ?? board?.diagnostics.error;
   const removal = typeof dialog === "object" && dialog !== null ? dialog : null;
   const removingRepo = repos.find((repo) => repo.name === removal?.name);
@@ -85,44 +88,44 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
     cache.setQueryData(pendingKey, { request });
     mutation.mutate(request);
   };
-  const pendingMessage = (tracked?.request ?? mutation.variables)?.kind === "remove" ? "正在移除仓库登记…" : "正在添加仓库…";
+  const pendingMessage = (tracked?.request ?? mutation.variables)?.kind === "remove" ? t("repo.removing") : t("repo.adding");
   const toolbarHeight = ui.touch ? Math.round(tokens.control.touch * ui.scale) + 2 : 32;
   const operationState = <>
     {busy && <Label muted>{pendingMessage}</Label>}
     {tracked && tracking.error && <View style={{ gap: 8 }}>
-      <Note danger>暂时无法确认操作结果：{tracking.error.message}。请核对仓库列表，或重试查询。</Note>
-      <Row><Button label="重试查询" disabled={tracking.isFetching} onPress={() => void tracking.refetch()} />
-        <Button label="刷新仓库列表" disabled={refreshing} onPress={() => void refresh()} /></Row>
+      <Note danger>{t("repo.unknownResult", { detail: tracking.error.message })}</Note>
+      <Row><Button label={t("repo.retryTracking")} disabled={tracking.isFetching} onPress={() => void tracking.refetch()} />
+        <Button label={t("repo.refresh")} disabled={refreshing} onPress={() => void refresh()} /></Row>
     </View>}
-    {failure && <Note danger>{failure}</Note>}
+    {failure && <Note danger>{render(failure)}</Note>}
   </>;
-  return <SettingsSection title="仓库管理">
+  return <SettingsSection title={t("repo.management")}>
     <View style={{ gap: tokens.space.sm }}>
       <Row style={{ justifyContent: "space-between", flexWrap: "nowrap" }}>
         <Row style={{ flex: 1, minWidth: 0, maxWidth: 360, minHeight: toolbarHeight, flexWrap: "nowrap", gap: tokens.space.xs,
           paddingLeft: tokens.space.sm, paddingRight: tokens.space.xs, borderWidth: 1, borderRadius: tokens.radius.field,
           borderColor: searchFocused ? c.accent : c.border, backgroundColor: c.surface0 }}>
           <Glyph name="Search" muted />
-          <TextInput ref={searchInput} accessibilityLabel="搜索仓库" placeholder="搜索仓库名或路径" placeholderTextColor={c.foregroundMuted}
+          <TextInput ref={searchInput} accessibilityLabel={t("repo.search")} placeholder={t("repo.searchPlaceholder")} placeholderTextColor={c.foregroundMuted}
             value={search} onChangeText={setSearch} autoCapitalize="none" autoCorrect={false} returnKeyType="search"
             onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
             style={{ flex: 1, minWidth: 0, alignSelf: "stretch", color: c.foreground, fontSize: Math.round(tokens.type.body[0] * ui.scale),
               paddingHorizontal: tokens.space.xs, paddingVertical: 4, ...(ui.platform === "web" ? { outlineStyle: "none" } : {}) } as TextStyle} />
-          {!!search && <Button label="清空仓库搜索" icon="X" iconOnly kind="plain" small onPress={() => {
+          {!!search && <Button label={t("repo.clearSearch")} icon="X" iconOnly kind="plain" small onPress={() => {
             setSearch(""); searchInput.current?.focus();
           }} />}
         </Row>
-        <Button label="添加仓库" icon="Plus" primary style={{ minHeight: toolbarHeight }} disabled={busy} onPress={() => {
+        <Button label={t("repo.add")} icon="Plus" primary style={{ minHeight: toolbarHeight }} disabled={busy} onPress={() => {
           input.reset(); setFailure(null); setNotice(null); mutation.reset(); setDialog("add");
         }} />
       </Row>
       <SettingsCard testID="zootree-repository-settings-card">
-        {loading && <View style={{ padding: tokens.space.md }}><Label muted>正在读取仓库列表…</Label></View>}
+        {loading && <View style={{ padding: tokens.space.md }}><Label muted>{t("repo.loading")}</Label></View>}
         {!loading && !listingError && repos.length === 0 && <View style={{ padding: tokens.space.md, gap: tokens.space.xs }}>
-          <Label bold>尚未登记仓库</Label><Label muted>添加 Git 仓库后，即可创建 TODO 任务。</Label>
+          <Label bold>{t("repo.empty")}</Label><Label muted>{t("repo.emptyHint")}</Label>
         </View>}
         {repos.length > 0 && visibleRepos.length === 0 && <View style={{ padding: tokens.space.md }}>
-          <Label muted>没有匹配的仓库。</Label>
+          <Label muted>{t("repo.noMatches")}</Label>
         </View>}
         {visibleRepos.map((repo) => {
           const occupied = repo.blockedBy ?? [];
@@ -131,31 +134,31 @@ export function RepoSettings({ hostId, board, loading, refreshing, error, refres
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
               <Label bold>{repo.name}</Label>
               <Label muted mono variant="small" selectable>{repo.path}</Label>
-              {occupied.length > 0 && <Label muted variant="small">占用中：{occupied.join("、")}</Label>}
+              {occupied.length > 0 && <Label muted variant="small">{t("repo.occupied", { tasks: locale === "zh-CN" ? occupied.map(render).join("、") : new Intl.ListFormat(locale).format(occupied.map(render)) })}</Label>}
             </View>
-            <Button label={`删除仓库 ${repo.name}`} icon="Trash2" iconOnly danger kind="plain" disabled={busy || occupied.length > 0}
+            <Button label={t("repo.removeNamed", { repo: repo.name })} icon="Trash2" iconOnly danger kind="plain" disabled={busy || occupied.length > 0}
               onPress={() => { setFailure(null); setNotice(null); mutation.reset(); setDialog({ name: repo.name }); }} />
           </View>;
         })}
-        {listingError && <View style={{ padding: tokens.space.md, gap: tokens.space.sm }}><Label danger>读取仓库列表失败：{listingError}</Label>
-          <Row><Button label="重试读取仓库" disabled={refreshing} onPress={() => void refresh()} /></Row></View>}
+        {listingError && <View style={{ padding: tokens.space.md, gap: tokens.space.sm }}><Label danger>{t("repo.listFailed", { detail: render(listingError) })}</Label>
+          <Row><Button label={t("repo.retryList")} disabled={refreshing} onPress={() => void refresh()} /></Row></View>}
       </SettingsCard>
       {!dialog && operationState}
-      {notice && <Label>{notice}</Label>}
+      {notice && <Label>{render(notice)}</Label>}
     </View>
-    <FormModal title={dialog === "add" ? "添加仓库" : "移除仓库登记"} open={dialog !== null}
+    <FormModal title={dialog === "add" ? t("repo.add") : t("repo.removeTitle")} open={dialog !== null}
       size={dialog === "add" ? "form" : "confirmation"} dismissOnBackdrop={dialog === "add"} onRequestClose={() => setDialog(null)}>
-      {dialog === "add" ? <FormFrame footer={<Button label="添加" primary icon="Plus" disabled={busy || !input.value}
+      {dialog === "add" ? <FormFrame footer={<Button label={t("common.add")} primary icon="Plus" disabled={busy || !input.value}
         onPress={() => { if (input.value) submit({ kind: "add", ...input.value }); }} />}>
         <RepositoryFields input={input} busy={busy} />
         {operationState}
       </FormFrame> : removal && <FormFrame fitContent footer={<>
-        <Button label="保留登记" disabled={busy} onPress={() => setDialog(null)} />
-        <Button label="移除登记" danger disabled={busy || blocked.length > 0} onPress={() => submit({ kind: "remove", name: removal.name })} />
+        <Button label={t("repo.keepRegistration")} disabled={busy} onPress={() => setDialog(null)} />
+        <Button label={t("repo.removeRegistration")} danger disabled={busy || blocked.length > 0} onPress={() => submit({ kind: "remove", name: removal.name })} />
       </>}>
         <Label bold>{removal.name}</Label>
-        <Label>仅移除仓库登记，源码目录、分支和历史任务会保留。重开历史任务前，需要重新登记此仓库。</Label>
-        {blocked.length > 0 && <Note danger>仓库正被任务占用：{blocked.join("、")}。请先完成任务并清理 worktree。</Note>}
+        <Label>{t("repo.removeHint")}</Label>
+        {blocked.length > 0 && <Note danger>{t("repo.blocked", { tasks: locale === "zh-CN" ? blocked.map(render).join("、") : new Intl.ListFormat(locale).format(blocked.map(render)) })}</Note>}
         {operationState}
       </FormFrame>}
     </FormModal>

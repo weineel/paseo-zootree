@@ -65,14 +65,14 @@ export function canOpen(task: Task): boolean {
   return (task.status === "in_progress" || !!task.workspaceId) && task.followUp !== "archive";
 }
 
-const retryLabels = { launch: "重试 Paseo 会话", reopen: "重试打开工作区", archive: "重试清理 Paseo 关联" };
-export function primaryAction(card: Card): { kind: "create" | "start" | "open" | "reopen" | "retry"; label: string; icon: string } {
-  if (card.kind === "backlog") return { kind: "create", label: "转 TODO", icon: "ArrowRight" };
+const retryLabels = { launch: "action.retryLaunch", reopen: "action.retryOpen", archive: "action.retryCleanup" } as const;
+export function primaryAction(card: Card) {
+  if (card.kind === "backlog") return { kind: "create", labelKey: "action.toTodo", icon: "ArrowRight" } as const;
   const task = card.task;
-  if (task.followUp) return { kind: "retry", label: retryLabels[task.followUp], icon: "RotateCw" };
-  if (task.status === "pending") return { kind: "start", label: "启动", icon: "Play" };
-  if (task.status === "done" || task.status === "canceled") return { kind: "reopen", label: "重开", icon: "RotateCcw" };
-  return { kind: "open", label: "打开工作区", icon: "ArrowUpRight" };
+  if (task.followUp) return { kind: "retry", labelKey: retryLabels[task.followUp], icon: "RotateCw" } as const;
+  if (task.status === "pending") return { kind: "start", labelKey: "action.start", icon: "Play" } as const;
+  if (task.status === "done" || task.status === "canceled") return { kind: "reopen", labelKey: "action.reopen", icon: "RotateCcw" } as const;
+  return { kind: "open", labelKey: "action.open", icon: "ArrowUpRight" } as const;
 }
 
 /** Arrow navigation skips empty lanes; it never invokes a lifecycle action. */

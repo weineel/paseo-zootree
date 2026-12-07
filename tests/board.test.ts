@@ -1,3 +1,4 @@
+import { messageText } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -66,7 +67,7 @@ test("an unnamed creation resumes a known operation and never resends an uncerta
   board = new BoardService(zootree, state);
   const replayed = await board.act(input, paseo);
   assert.equal(replayed.state, "error");
-  assert.match(replayed.message, /可能已被 Zootree 接受/);
+  assert.match(messageText(replayed.message), /可能已被 Zootree 接受/);
   assert.equal(send.mock.callCount(), 1);
 
   uncertain = false;
@@ -104,7 +105,7 @@ test("an unnamed creation resumes a known operation and never resends an uncerta
   }]);
   const partial = await board.act(third, paseo);
   assert.equal(partial.state, "error");
-  assert.match(partial.message, /核对已存在的工作区 calm-fox/);
+  assert.match(messageText(partial.message), /核对已存在的工作区 calm-fox/);
   assert.deepEqual(state.read().creations[third.id], { status: "accepted", operationId: jobId });
 });
 
@@ -242,7 +243,7 @@ test("real Zootree lifecycle and retryable Paseo steps", { skip: !binary }, asyn
   assert.equal(workspaceTitle, taskTitle);
   launchFails = false;
   assert.deepEqual(await act({ kind: "retry", ...target }), {
-    state: "ok", workspaceId: workspace.id, agentId: "agent-1", warnings: ["设置 Paseo 项目名失败。 找不到任务关联的 Paseo 项目。"],
+    state: "ok", workspaceId: workspace.id, agentId: "agent-1", warnings: [{ key: "error.projectNameFailed", details: [{ key: "error.projectMissing" }] }],
   });
   workspaceTitle = "手动修改的工作区名";
   assert.equal((await act({ kind: "open", ...target })).state, "ok");

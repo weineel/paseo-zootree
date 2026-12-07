@@ -26,9 +26,14 @@ export function useBoardKeys(root: RefObject<View | null>, handle: (event: KeyIn
 }
 
 export function focusView(view: View | null | undefined, scroll = false) {
-  const node = view as unknown as { focus?: () => void; scrollIntoView?: (options: { block: string; inline: string }) => void } | null;
+  const node = view as unknown as { focus?: () => void } | null;
   node?.focus?.();
-  if (scroll) node?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  if (scroll) revealView(view);
+}
+
+export function revealView(view: View | null | undefined) {
+  const node = view as unknown as { scrollIntoView?: (options: { block: string; inline: string }) => void } | null;
+  node?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
 
 /** Keep Tab inside a floating dialog; native sheets manage their own focus. */

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ScrollView, TextInput } from "react-native";
 import type { SidebarRowProps } from "@getpaseo/plugin/client/ui";
+import { PluginTranslationProvider, usePluginTranslationRuntime } from "../../node_modules/@getpaseo/plugin/dist/client/translations.js";
 export { ScrollView, TextInput };
 
 export function SidebarRow({ label, icon, active, onPress }: SidebarRowProps) {
@@ -29,13 +30,14 @@ export function Icon({ name, size = 16, color = "currentColor" }: { name: string
 type ModalProps = { title: string; open: boolean; onOpenChange: (open: boolean) => void; children: ReactNode };
 // Compact host overlays render in another root, so plugin contexts must be bridged.
 function DetachedOverlay({ children }: { children: ReactNode }) {
+  const translations = usePluginTranslationRuntime();
   const root = useRef<Root | null>(null);
   useEffect(() => {
     const container = document.createElement("div"); document.body.append(container);
     const mounted = createRoot(container); root.current = mounted;
     return () => { root.current = null; queueMicrotask(() => { mounted.unmount(); container.remove(); }); };
   }, []);
-  useEffect(() => { root.current?.render(children); }, [children]);
+  useEffect(() => { root.current?.render(<PluginTranslationProvider runtime={translations}>{children}</PluginTranslationProvider>); }, [children, translations]);
   return null;
 }
 export function Modal({ title, open, onOpenChange, children }: ModalProps) {

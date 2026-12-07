@@ -176,8 +176,10 @@ test("old cancellation evidence reaches real Zootree and its backup reaches the 
   const result = await board.act({ ...input, continueCleanup: id }, paseo);
   assert.equal(result.state, "ok", JSON.stringify(result));
   if (result.state !== "ok") return;
-  const backup = result.warnings?.find((line) => line.startsWith("备份路径："))?.slice("备份路径：".length);
-  assert.ok(backup);
+  const backup = result.warnings?.find((line): line is import("../shared/messages.ts").LocalizedMessage => typeof line === "object" && line.key === "cleanup.backupPath")
+    ?.values?.path;
+  assert.equal(typeof backup, "string");
+  if (typeof backup !== "string") return;
   assert.equal(await readFile(join(backup, "keep-me"), "utf8"), "remaining files");
   assert.equal((await board.zootree.info(task.name)).status, "canceled");
   await assert.rejects(stat(task.workspace_dir), { code: "ENOENT" });

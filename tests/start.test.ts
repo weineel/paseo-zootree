@@ -1,3 +1,4 @@
+import { messageText } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -89,7 +90,7 @@ test("a single-repo project rename failure is reported alongside a successful ag
   f.controls.renameFails = true;
   assert.deepEqual(await f.board.act({ kind: "start", ...f.target, provider: "codex" }, f.paseo), {
     state: "ok", workspaceId: "workspace-fixture", agentId: "agent-fixture",
-    warnings: ["设置 Paseo 项目名失败。 CLI 暂不可用"],
+    warnings: [{ key: "error.projectNameFailed", details: ["CLI 暂不可用"] }],
   });
   assert.deepEqual(f.renameProject.mock.calls[0].arguments.slice(0, 2), [f.project.projectId, "calm-fox (registered-alias)"]);
   assert.equal(f.calls.length, 1);
@@ -183,7 +184,7 @@ test("invalid profile selections are rejected before creating worktrees", async 
     if (reason === "model") f.controls.profiles[0].model = "removed-model";
     const result = await f.board.act({ kind: "start", ...f.target, profileId: "review" }, f.paseo);
     assert.equal(result.state, "error");
-    if (result.state === "error") assert.match(result.message, /不存在|不可用/);
+    if (result.state === "error") assert.match(messageText(result.message), /不存在|不可用/);
     assert.equal(f.mutate.mock.callCount(), 0);
     assert.equal(f.calls.length, 0);
   });

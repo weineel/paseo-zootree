@@ -8,7 +8,7 @@ Zootree 为 Paseo 添加多仓任务看板。先在 Backlog 保存草稿，勾�
 
 关闭表单直接放弃未提交修改。必要确认采用居中小弹窗，包括删除已保存的 Backlog。启动前会检查已保存的目标分支，缺失时阻止启动，并提示恢复该分支或重新创建 TODO 选择其他分支。
 
-需要 Paseo 0.17.5 或更新版本，以及在所连接 daemon 主机上安装 Git 和 Zootree 0.2.x（至少 0.2.3）。请先向 Zootree 登记仓库，并在 Paseo 配置 Agent provider。插件从 daemon 的 PATH 查找 Zootree，也可用 `PASEO_ZOOTREE_BIN` 指定可执行文件绝对路径；连接设置显示检测到的路径、版本和配置。当前界面使用中文。桌面与 Web 工作流已在 macOS 验证，原生 iOS、Android 设备验收仍待完成。
+需要 Paseo 0.17.5 或更新版本，以及在所连接 daemon 主机上安装 Git 和 Zootree 0.2.x（至少 0.2.3）。可在插件设置或任务表单中登记已有的 Git 仓库，再在 Paseo 配置 Agent provider。移除仓库登记会保留源目录、分支和任务历史。插件从 daemon 的 PATH 查找 Zootree，也可用 `PASEO_ZOOTREE_BIN` 指定可执行文件绝对路径；连接设置显示检测到的路径、版本和配置。插件界面跟随 Paseo 客户端，支持阿拉伯语、英文、法语、日语、韩语、巴西葡萄牙语、俄语、西班牙语和简体中文。桌面与 Web 工作流已在 macOS 验证，原生 iOS、Android 设备验收仍待完成。
 
 插件读取主机用户的 Zootree 配置、仓库元数据和 Paseo Agent profiles，按需启动已安装的 Zootree daemon，并运行 Git 查询本地分支。Zootree 操作可创建或删除 worktree、切换分支、合并和推送，沿用主机已有配置与 hooks。草稿、任务关联、提交的启动配置和 prompt，以及操作记录保存在 Paseo daemon profile 中，失败重试沿用提交内容。启动 prompt 会交给所选 Paseo provider；后续提示词、代码和工具结果由该 provider 按现有设置处理。
 

@@ -1,3 +1,4 @@
+import { msg, MessageError, errorMessage } from "../shared/messages.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -50,7 +51,7 @@ const boardState = z.object({
   creations: z.record(z.string(), creation).default({}),
   repoOperations: z.record(z.string(), repoOperation).default({}),
   operations: z.array(trackedOperation).default([]),
-  logs: z.array(boardLog).default([]),
+  logs: z.array(boardLog.extend({ upgradedReport: z.string().optional() })).default([]),
   logSequence: z.number().int().nonnegative().default(0),
   logReadThrough: z.record(z.string(), z.number().int().nonnegative()).default({}),
   logReadEntries: z.record(z.string(), z.record(z.string(), z.number().int().nonnegative())).default({}),
@@ -140,7 +141,7 @@ export class State {
       if (this.legacyPath && existsSync(this.legacyPath)) this.warnAboutConflict();
       return state;
     } catch (error) {
-      throw new Error(`无法读取或迁移看板数据 ${this.path}（${error instanceof Error ? error.message : String(error)}）`);
+      throw new MessageError(msg("error.boardState", { path: this.path }, [errorMessage(error)]));
     }
   }
 

@@ -5,6 +5,7 @@ declare global {
     fixtureFiltering?: boolean;
     fixtureInitialOperations?: BoardOperation[];
     fixture: {
+      setLocale(value: string): void;
       queryFixture: typeof queryFixture; setHost(value: string): void;
       board: Board; actions: Action[]; navigations: string[];
       launchFixture: typeof launchFixture;

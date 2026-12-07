@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { messageSchema } from "./messages.ts";
 
 export const name = z.string().regex(/^[a-zA-Z0-9_-]+$/);
 export const status = z.enum(["pending", "in_progress", "done", "canceled"]);
@@ -41,7 +42,7 @@ export const branchSwitch = z.object({
 });
 export const diagnostics = z.object({
   path: z.string().nullable(), version: z.string().nullable(), config: z.string().nullable(),
-  error: z.string().nullable(),
+  error: messageSchema.nullable(),
 });
 const followUp = z.enum(["launch", "reopen", "archive"]);
 export const cancelChange = z.object({ repo: name, fingerprint: z.string() });
@@ -61,8 +62,8 @@ export const action = z.discriminatedUnion("kind", [
   workspaceAction.extend({ kind: z.literal("review"), value: z.boolean() }),
   workspaceAction.extend({
     kind: z.literal("start"), provider: z.string().min(1).optional(), profileId: z.string().min(1).optional(),
-    prompt: z.string().refine((value) => value.trim().length > 0, "请输入启动 prompt。").optional(),
-  }).refine((value) => Boolean(value.provider) !== Boolean(value.profileId), "请选择 provider 或 Agent profile。"),
+    prompt: z.string().refine((value) => value.trim().length > 0, "Enter a startup prompt.").optional(),
+  }).refine((value) => Boolean(value.provider) !== Boolean(value.profileId), "Select a provider or an agent profile."),
   workspaceAction.extend({ kind: z.literal("open") }),
   workspaceAction.extend({ kind: z.literal("retry") }),
   cleanupAction.extend({
@@ -79,14 +80,14 @@ export const action = z.discriminatedUnion("kind", [
   }),
 ]);
 export const outcome = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("ok"), workspaceId: z.string().optional(), agentId: z.string().optional(), warnings: z.array(z.string()).optional() }),
-  z.object({ state: z.literal("error"), message: z.string(), cleanup: cleanupOperation.optional(), cleanupId: z.string().optional() }),
+  z.object({ state: z.literal("ok"), workspaceId: z.string().optional(), agentId: z.string().optional(), warnings: z.array(messageSchema).optional() }),
+  z.object({ state: z.literal("error"), message: messageSchema, cleanup: cleanupOperation.optional(), cleanupId: z.string().optional() }),
   z.object({ state: z.literal("switches"), switches: z.array(branchSwitch) }),
   z.object({ state: z.literal("cleanup-processes"), processes: z.array(cleanupProcess) }),
   z.object({ state: z.literal("uncommitted"), changes: z.array(cancelChange) }),
   z.object({ state: z.literal("preview"), lines: z.array(z.string()) }),
-  z.object({ state: z.literal("running"), operationId: z.string(), message: z.string().optional() }),
-  z.object({ state: z.literal("observed"), message: z.string() }),
+  z.object({ state: z.literal("running"), operationId: z.string(), message: messageSchema.optional() }),
+  z.object({ state: z.literal("observed"), message: messageSchema }),
 ]);
 
 export const boardOperation = z.object({
@@ -100,8 +101,8 @@ export type BoardOperation = z.infer<typeof boardOperation>;
 export const boardRpc = defineRpc({
   name: "board.read", input: z.object({}),
   output: z.object({ diagnostics, backlog: z.array(backlogItem), workspaces: z.array(card),
-    repos: z.array(repo.extend({ blockedBy: z.array(z.string()).optional() })),
-    reposError: z.string().nullable(), operations: z.array(boardOperation) }),
+    repos: z.array(repo.extend({ blockedBy: z.array(messageSchema).optional() })),
+    reposError: messageSchema.nullable(), operations: z.array(boardOperation) }),
 });
 export const laneIds = ["backlog", "pending", "in_progress", "done", "canceled"] as const;
 export const laneId = z.enum(laneIds);
@@ -117,12 +118,12 @@ export const boardQueryRequest = z.object({
 export const boardLog = z.object({
   id: z.string().uuid(), sequence: z.number().int().nonnegative(), createdAt: z.string(),
   severity: z.enum(["info", "success", "warning", "error"]), source: z.string(),
-  title: z.string(), message: z.string(), operationRecordId: z.string().uuid().optional(),
+  title: messageSchema, message: messageSchema, operationRecordId: z.string().uuid().optional(),
 });
 export const logReport = z.object({
   source: z.string().trim().min(1), key: z.string().min(1), severity: boardLog.shape.severity,
   // Omitted: an event. true: a continuous diagnosis. false: that diagnosis recovered.
-  title: z.string(), message: z.string(), active: z.boolean().optional(),
+  title: messageSchema, message: messageSchema, active: z.boolean().optional(),
   readByClientId: z.string().trim().min(1).optional(),
 });
 const lanePage = z.object({ total: z.number().int().nonnegative(), hasMore: z.boolean() });
@@ -154,26 +155,26 @@ export const repoManageRpc = defineRpc({
     z.object({ kind: z.literal("remove"), name }),
     z.object({ kind: z.literal("status"), operationId: z.string().min(1) }),
   ]),
-  output: z.object({ operationId: z.string().optional(), repoName: z.string().optional(), error: z.string().optional() }),
+  output: z.object({ operationId: z.string().optional(), repoName: z.string().optional(), error: messageSchema.optional() }),
 });
 export type RepoRequest = z.infer<typeof repoManageRpc.input>;
 export const inspectRepoRpc = defineRpc({
   name: "repo.inspect", input: z.object({ path: repoPath, name: name.optional() }),
-  output: z.object({ path: repoPath, registered: repo.nullable() }),
+  output: z.union([z.object({ path: repoPath, registered: repo.nullable() }), z.object({ error: messageSchema })]),
 });
 export const branchesRpc = defineRpc({
   name: "board.branches", input: z.union([z.object({ name }), z.object({ path: repoPath })]),
-  output: z.object({ branches: z.array(z.string()), currentBranch: z.string().nullable(), error: z.string().nullable() }),
+  output: z.object({ branches: z.array(z.string()), currentBranch: z.string().nullable(), error: messageSchema.nullable() }),
 });
 export const detailRpc = defineRpc({
   name: "board.detail", input: z.object({ name }),
-  output: detail,
+  output: z.union([detail, z.object({ error: messageSchema })]),
 });
 export const actionRpc = defineRpc({
   name: "board.act", input: z.object({ id: z.string().uuid(), action }), output: boardOperation,
 });
 export const stopOperationRpc = defineRpc({
-  name: "board.operation-stop", input: z.object({ id: z.string().uuid() }), output: z.object({}),
+  name: "board.operation-stop", input: z.object({ id: z.string().uuid() }), output: z.object({ error: messageSchema.optional() }),
 });
 export const dismissOperationRpc = defineRpc({
   name: "board.operation-dismiss", input: z.object({ id: z.string().uuid() }), output: z.object({}),
@@ -183,7 +184,7 @@ export const skillRpc = defineRpc({
   name: "skill.manage", input: z.object({ provider: skillProvider, install: z.boolean() }),
   output: z.object({
     status: z.enum(["missing", "installed", "already-installed", "conflict", "error"]),
-    path: z.string(), version: z.literal("v0.2.3"), message: z.string(),
+    path: z.string(), version: z.literal("v0.2.3"), message: messageSchema,
   }),
 });
 

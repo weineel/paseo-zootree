@@ -1,3 +1,4 @@
+import { messageText, errorMatches } from "./message-text.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -38,11 +39,11 @@ test("repository management and canceled deletion preserve Git and retry failed 
     if (removeFails) throw new Error("fixture project unavailable");
     projectActive = false;
   });
-  await assert.rejects(board.manageRepo({ kind: "add", path: invalid }), /Git/);
-  await assert.rejects(board.manageRepo({ kind: "add", path: join(root, "missing") }), /不存在/);
-  await assert.rejects(board.manageRepo({ kind: "add", path: "relative" }), /绝对路径/);
+  await assert.rejects(board.manageRepo({ kind: "add", path: invalid }), errorMatches(/Git/));
+  await assert.rejects(board.manageRepo({ kind: "add", path: join(root, "missing") }), errorMatches(/不存在/));
+  await assert.rejects(board.manageRepo({ kind: "add", path: "relative" }), errorMatches(/绝对路径/));
   assert.equal((await board.manageRepo({ kind: "add", path: repo, name: "app" })).repoName, "app");
-  await assert.rejects(board.manageRepo({ kind: "add", path: repo }), /已登记/);
+  await assert.rejects(board.manageRepo({ kind: "add", path: repo }), errorMatches(/已登记/));
   await zt("create", "--name", "delete-fixture", "--title", "Delete fixture", "--description", "Retained worktree", "--repos", "app:main");
   const task = await board.zootree.info("delete-fixture");
   const target = { name: task.name, createdAt: task.created_at };
@@ -51,14 +52,14 @@ test("repository management and canceled deletion preserve Git and retry failed 
     projects: { async list() { return { projects: projectActive ? [{ projectId: "project-fixture", projectRootPath: task.workspace_dir }] : [] }; } },
     workspaces: { ref() { return { async refresh() { return projectActive ? { workspaceDirectory: task.workspace_dir, projectId: "project-fixture", archivingAt: null } : null; } }; } },
   } as unknown as PluginHandlerContext["paseo"];
-  assert.ok((await board.snapshot()).repos[0].blockedBy?.some((entry) => entry.includes(task.name)));
-  await assert.rejects(board.manageRepo({ kind: "remove", name: "app" }), /占用/);
+  assert.ok((await board.snapshot()).repos[0].blockedBy?.some((entry) => messageText(entry).includes(task.name)));
+  await assert.rejects(board.manageRepo({ kind: "remove", name: "app" }), errorMatches(/占用/));
   assert.equal((await board.act({ kind: "delete", ...target }, paseo)).state, "error", "active tasks cannot be deleted");
   await board.zootree.mutate(`/workspaces/${task.name}/start`, { no_multiplexer: true, run_agent: false });
   await writeFile(join(worktree, "untracked.txt"), "first revision");
   await board.zootree.mutate(`/workspaces/${task.name}/cancel`, { no_clean: true });
   state.update((value) => { value.tasks[task.name] = { createdAt: task.created_at, projectId: "project-fixture", workspaceId: "workspace-fixture" }; });
-  await assert.rejects(board.manageRepo({ kind: "remove", name: "app" }), /占用/);
+  await assert.rejects(board.manageRepo({ kind: "remove", name: "app" }), errorMatches(/占用/));
   const input = { kind: "delete", ...target } satisfies Action;
   const first = await board.act(input, paseo);
   assert.equal(first.state, "uncommitted", JSON.stringify(first));
@@ -70,7 +71,7 @@ test("repository management and canceled deletion preserve Git and retry failed 
   assert.notEqual(changed.changes[0].fingerprint, first.changes[0].fingerprint);
   const failure = await board.act({ ...input, changes: changed.changes }, paseo);
   assert.equal(failure.state, "error");
-  if (failure.state === "error") assert.match(failure.message, /Paseo/);
+  if (failure.state === "error") assert.match(messageText(failure.message), /Paseo/);
   assert.equal((await board.zootree.info(task.name)).status, "canceled", "keep the task and retry entry until Paseo succeeds");
   await assert.rejects(stat(task.workspace_dir), { code: "ENOENT" });
   assert.ok(!(await git(repo, "worktree", "list", "--porcelain")).includes(task.workspace_dir));
@@ -187,6 +188,6 @@ test("an archived task blocks only repositories whose worktree paths remain", as
   assert.deepEqual(snapshot.repos[0].blockedBy, []);
   assert.deepEqual(snapshot.repos[1].blockedBy, ["Partly cleaned（calm-fox）"]);
   await board.manageRepo({ kind: "remove", name: "app" });
-  await assert.rejects(board.manageRepo({ kind: "remove", name: "api" }), /占用/);
+  await assert.rejects(board.manageRepo({ kind: "remove", name: "api" }), errorMatches(/占用/));
   assert.equal(mutate.mock.callCount(), 1);
 });

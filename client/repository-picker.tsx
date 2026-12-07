@@ -1,3 +1,5 @@
+import { errorMessage, MessageError, msg } from "../shared/messages.ts";
+import { useLocale } from "./i18n.ts";
 import { useRpc } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,6 +30,7 @@ type SelectionProps = {
 };
 
 export function RepositoryPicker({ hostId, repos, reposError, busy, choices, setChoices, adding, setAdding }: SelectionProps) {
+  const { t } = useLocale();
   const [search, setSearch] = useState("");
   const cache = useQueryClient();
   const selected = new Map(choices.map((choice) => [keyFor(choice.source), choice]));
@@ -76,46 +79,50 @@ export function RepositoryPicker({ hostId, repos, reposError, busy, choices, set
 
   return <View style={{ gap: tokens.space.sm }}>
     <Row style={{ justifyContent: "space-between" }}>
-      <Label bold>仓库和目标分支</Label>
-      <Button label="添加仓库" icon="Plus" small disabled={busy || adding} onPress={() => setAdding(true)} />
+      <Label bold>{t("repo.fields")}</Label>
+      <Button label={t("repo.add")} icon="Plus" small disabled={busy || adding} onPress={() => setAdding(true)} />
     </Row>
-    <Label muted variant="small">勾选仓库后默认使用当前分支，也可改选其他本地分支。</Label>
+    <Label muted variant="small">{t("repo.branchHint")}</Label>
     {adding && <AddRepository hostId={hostId} onAdd={add} onClose={() => setAdding(false)} />}
     {reposError && <Note danger>{reposError}</Note>}
     {rows.length > 0 && <>
-      <Field label="搜索仓库" value={search} onChange={setSearch} />
-      <Label muted variant="small">已选 {choices.length} / {rows.length} 个仓库</Label>
+      <Field label={t("repo.search")} value={search} onChange={setSearch} />
+      <Label muted variant="small">{t("repo.selected", { selected: choices.length, total: rows.length })}</Label>
       <View>
         {rows.map(({ key, source, name, pending, missing, hidden }) => <RepoPicker key={key} source={source} name={name}
           hostId={hostId} selected={selected.get(key)} pending={pending} missing={missing} hidden={hidden}
           select={() => check(source)} update={(before, branch, valid) => change(source, before, branch, valid)} />)}
       </View>
-      {rows.every((row) => row.hidden) && <Label muted>没有匹配的仓库。已选仓库和目标分支仍会保留。</Label>}
+      {rows.every((row) => row.hidden) && <Label muted>{t("repo.noMatchesKeep")}</Label>}
     </>}
   </View>;
 }
 
 function AddRepository({ hostId, onAdd, onClose }: { hostId: string; onAdd: (source: RepoSource) => Promise<void>; onClose: () => void }) {
+  const { t, render } = useLocale();
   const inspect = useRpc(inspectRepoRpc);
   const input = useRepositoryInput();
   const path = input.path.trim();
   const request = useMutation({
     mutationFn: async () => {
       const result = await inspect({ path, name: input.value?.name });
+      if ("error" in result) throw new MessageError(result.error);
       if (result.registered) return { name: result.registered.name, path: result.path };
-      if (!input.value) throw new Error(input.error);
+      if (!input.value) throw new MessageError(msg("repo.invalidName"));
       return { ...input.value, path: result.path, pending: true as const };
     },
     onSuccess: onAdd,
   });
 
-  useLogMessage(hostId, "client-repo-inspect", path, "读取仓库失败", request.error?.message !== input.error ? request.error?.message : null, request.status);
+  const failure = request.error ? errorMessage(request.error) : null;
+  const inspectionError = typeof failure === "object" && failure?.key === "repo.invalidName" ? null : failure;
+  useLogMessage(hostId, "client-repo-inspect", path, msg("repo.inspectFailed"), inspectionError, request.status);
   return <View style={{ gap: tokens.space.sm }}>
     <RepositoryFields input={input} busy={request.isPending} />
-    {request.error && request.error.message !== input.error && <Note danger>{request.error.message}</Note>}
+    {inspectionError && <Note danger>{render(inspectionError)}</Note>}
     <Row>
-      <Button label="取消添加" disabled={request.isPending} onPress={onClose} />
-      <Button label="加入选择" icon="Check" disabled={request.isPending || !path} onPress={() => request.mutate()} />
+      <Button label={t("repo.cancelAdd")} disabled={request.isPending} onPress={onClose} />
+      <Button label={t("repo.addToSelection")} icon="Check" disabled={request.isPending || !path} onPress={() => request.mutate()} />
     </Row>
   </View>;
 }
@@ -124,6 +131,7 @@ function RepoPicker({ source, name, hostId, selected, select, update, pending, m
   source: RepoSource; name: string; hostId: string; selected?: RepoChoice; select: () => void;
   update: (before: string, branch: string | null, valid: boolean) => void; pending: boolean; missing: boolean; hidden: boolean;
 }) {
+  const { t, render } = useLocale();
   const getBranches = useRpc(branchesRpc);
   const c = useColors(), ui = useUi();
   const [search, setSearch] = useState("");
@@ -138,7 +146,7 @@ function RepoPicker({ source, name, hostId, selected, select, update, pending, m
     enabled: !!selected && !missing, staleTime: 0, refetchOnWindowFocus: false,
   });
   const fetchError = error?.message ?? data?.error;
-  useLogMessage(hostId, "client-branches", source.path, "读取仓库分支失败", fetchError, status);
+  useLogMessage(hostId, "client-branches", source.path, msg("repo.branchesFailed"), fetchError, status);
   useEffect(() => {
     if (!selected) return;
     if (missing || fetchError || isFetching) {
@@ -164,30 +172,30 @@ function RepoPicker({ source, name, hostId, selected, select, update, pending, m
           paddingHorizontal: tokens.space.xs, borderRadius: tokens.radius.control, backgroundColor: pressed ? c.surface1 : "transparent", ...focusStyle("repo") })}>
         <Glyph name={selected ? "SquareCheck" : "Square"} color={selected ? c.accent : c.foregroundMuted} size={20} />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Label lines={1}>{name}{pending ? "（待登记）" : ""}</Label><Label muted mono variant="small" lines={1}>{source.path}</Label>
+          <Label lines={1}>{name}{pending ? t("repo.pending") : ""}</Label><Label muted mono variant="small" lines={1}>{source.path}</Label>
         </View>
       </Pressable>
-      {selected && !missing && <Pressable accessibilityRole="button" accessibilityLabel={branch ? `${name} · ${branch}` : `选择 ${name} 的目标分支`}
+      {selected && !missing && <Pressable accessibilityRole="button" accessibilityLabel={branch ? `${name} · ${branch}` : t("repo.selectBranchFor", { repo: name })}
         accessibilityState={{ expanded: showBranches }} onPress={() => setExpanded(!showBranches)}
         onFocus={() => setFocused("branch")} onBlur={() => setFocused(null)}
         style={({ pressed }) => ({ flexShrink: 1, maxWidth: "55%", minWidth: 0, minHeight: ui.touch ? tokens.control.touch : 36, paddingHorizontal: tokens.space.sm,
           flexDirection: "row", alignItems: "center", gap: 6, borderWidth: .5, borderColor: c.border, borderRadius: tokens.radius.control,
           backgroundColor: pressed ? c.surface1 : "transparent", ...focusStyle("branch") })}>
-        <Glyph name="GitBranch" muted size={14} /><Label variant="small" mono lines={1}>{branch || "选择目标分支"}</Label><Glyph name={showBranches ? "ChevronUp" : "ChevronDown"} muted size={14} />
+        <Glyph name="GitBranch" muted size={14} /><Label variant="small" mono lines={1}>{branch || t("repo.selectBranch")}</Label><Glyph name={showBranches ? "ChevronUp" : "ChevronDown"} muted size={14} />
       </Pressable>}
     </Row>
-    {selected && (missing ? <Label danger>仓库 {name} 的登记已不可用，原目标分支为 {branch}。</Label> : <>
-      {isPending && <Label muted>正在读取本地分支…</Label>}
+    {selected && (missing ? <Label danger>{t("repo.registrationMissing", { repo: name, branch })}</Label> : <>
+      {isPending && <Label muted>{t("repo.loadingBranches")}</Label>}
       {fetchError && <Row>
-        <Label danger>{fetchError}</Label>
-        <Button label="重试读取分支" onPress={() => void refetch()} />
+        <Label danger>{render(fetchError)}</Label>
+        <Button label={t("repo.retryBranches")} onPress={() => void refetch()} />
       </Row>}
-      {branchMissing && <Label danger>目标分支 {branch} 已不存在，请重新选择。</Label>}
+      {branchMissing && <Label danger>{t("repo.branchMissing", { branch })}</Label>}
       {data && !fetchError && <>
-        {!data.currentBranch && !branch && <Label muted variant="small">当前未检出本地分支，请手动选择目标分支。</Label>}
+        {!data.currentBranch && !branch && <Label muted variant="small">{t("repo.detachedHead")}</Label>}
         {showBranches && <>
-          {data.currentBranch && <Label muted variant="small">当前分支：{data.currentBranch}</Label>}
-          <Field label={`搜索 ${name} 的分支`} value={search} onChange={setSearch} />
+          {data.currentBranch && <Label muted variant="small">{t("repo.currentBranch", { branch: data.currentBranch })}</Label>}
+          <Field label={t("repo.searchBranches", { repo: name })} value={search} onChange={setSearch} />
           <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 2 }}>
             {matches.slice(0, 24).map((item) => <Pressable key={item} accessibilityRole="button" accessibilityLabel={`${name} → ${item}`}
               accessibilityState={{ selected: item === branch }} onPress={() => { update(branch, item, true); setExpanded(false); }}
@@ -198,8 +206,8 @@ function RepoPicker({ source, name, hostId, selected, select, update, pending, m
               <Label mono variant="small" lines={1}>{item}</Label>
             </Pressable>)}
           </ScrollView>
-          {!matches.length && <Label muted>没有匹配的本地分支。</Label>}
-          {matches.length > 24 && <Label muted>输入分支名称以缩小范围。</Label>}
+          {!matches.length && <Label muted>{t("repo.noBranches")}</Label>}
+          {matches.length > 24 && <Label muted>{t("repo.searchBranchHint")}</Label>}
         </>}
       </>}
     </>)}

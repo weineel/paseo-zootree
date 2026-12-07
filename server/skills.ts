@@ -1,9 +1,9 @@
+import { msg, errorMessage } from "../shared/messages.ts";
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { SkillProvider } from "../shared/rpc.ts";
 import files from "./official-skill.json" with { type: "json" };
-import { message } from "./zootree.ts";
 
 const version = "v0.2.3" as const;
 const entries = Object.entries(files);
@@ -92,14 +92,14 @@ export async function manageSkill(provider: SkillProvider, install: boolean) {
       const current = await inspect(path);
       const status = install && current === "missing" ? await installFiles(path) : current;
       const messages = {
-        missing: "可以安装官方 zootree-usage。",
-        installed: "官方技能文件已写入。请打开新的 Paseo 会话确认技能发现。",
-        "already-installed": "已有与 v0.2.3 一致的技能文件。请在新会话确认技能发现。",
-        conflict: "同名技能与官方 v0.2.3 不一致。已保留现有文件。",
+        missing: msg("skill.available"),
+        installed: msg("skill.installed"),
+        "already-installed": msg("skill.alreadyInstalled"),
+        conflict: msg("skill.conflict"),
       };
       return { status, path, version, message: messages[status] };
     } catch (error) {
-      return { status: "error" as const, path, version, message: `无法检查或安装技能。 ${message(error)}` };
+      return { status: "error" as const, path, version, message: msg("error.skillUnavailable", undefined, [errorMessage(error)]) };
     }
   })();
   locks.set(path, action);
