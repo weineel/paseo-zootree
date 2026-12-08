@@ -6,7 +6,7 @@
     "url": "git+https://github.com/weineel/paseo-zootree.git"
   },
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
